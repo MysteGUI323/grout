@@ -112,6 +112,12 @@ const Sound = (() => {
     tap: (t) => { slide(t, 900, 380, 0.09, 0.7, 'triangle', { wet: 0.12 }); noise(t, 0.04, 0.7, 3000, 1500); },
     lift: (t) => { noise(t, 0.2, 1.3, 600, 4600, 'bandpass', 1.4, { attack: 0.05, wet: 0.15 }); slide(t, 300, 900, 0.13, 0.5, 'triangle', { wet: 0.15 }); },
     set: (t) => { slide(t, 230, 55, 0.36, 1.7); slide(t, 640, 160, 0.17, 1.4, 'triangle', { wet: 0.45 }); noise(t, 0.12, 1.2, 5200, 700, 'lowpass', 1, { wet: 0.3 }); },
+    // Two bright notes that climb as a clean run grows; the full run rings out as a chord
+    clean: (t, { run }) => {
+      const base = 520 * semis([0, 2, 4, 7, 9][run - 1]), bell = (at, f, length, v) => { slide(at, f, f, length, v, 'triangle', { wet: 0.4 }); slide(at, f * 2, f * 2, length * 0.6, v * 0.35, 'sine', { wet: 0.3 }); };
+      bell(t + 0.07, base, 0.16, 0.75); bell(t + 0.15, base * semis(5), run === 5 ? 0.8 : 0.4, 0.85);
+      if (run === 5) { bell(t + 0.23, base * semis(9), 0.8, 0.6); bell(t + 0.31, base * semis(12), 0.9, 0.7); }
+    },
     back: (t) => { for (let i = 0; i < 5; i++) slide(t + i * 0.075, 360 - i * 36, 200 - i * 20, 0.09, 0.6 - i * 0.09, 'triangle', { wet: 0.2 }); },
     clear: (t, { lines, streak, swept }) => {
       const size = Math.min(lines, 4), notes = FANFARE[size];

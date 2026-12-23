@@ -9,6 +9,7 @@
   const COLORS = 6;
   const STREAK_GRACE = 3; // placements without a clear before a streak ends
   const BOARD_BONUS = 200;
+  const CLEAN_POINTS = 3, CLEAN_CAP = 5; // a clean fit pays this times the length of the run, up to the cap
 
   // ---- Powered mode ----
   // A square holds a colour (1-6, or 7 for poured grout) plus 8 x its power, if any.
@@ -157,6 +158,39 @@
     return best;
   }
 
+  // How tidy a board is, higher being better: full squares cost a little, and empty ones cost more the more
+  // hemmed in they are. Always playing the tidiest spot lasts far longer than playing by eye.
+  const PINCH = [0, 1, 2, 3, 4].map((sides) => sides ** 1.6);
+  function tidiness(grid) {
+    let sum = 0;
+    for (let k = 0; k < N * N; k++) {
+      if (grid[k]) { sum -= 0.8; continue; }
+      const r = Math.floor(k / N), c = k % N;
+      sum -= PINCH[(r === 0 || !!grid[k - N]) + (r === N - 1 || !!grid[k + N]) + (c === 0 || !!grid[k - 1]) + (c === N - 1 || !!grid[k + 1])];
+    }
+    return sum;
+  }
+
+  // Compares a placement with everywhere else the piece could have gone. 'clean' is the best spot (or ties with
+  // it), 'near' is almost as good, 'loose' is the rest, and 'forced' means there was nothing to choose between.
+  // Clearing as many lines as the piece can is always clean, and clearing any at all is never loose.
+  function judge(grid, piece, atR, atC) {
+    const shape = SHAPES[piece.shape];
+    let best = -Infinity, sum = 0, spots = 0, mine = 0, most = 0, cleared = 0;
+    for (let r = 0; r + shape.h <= N; r++)
+      for (let c = 0; c + shape.w <= N; c++) {
+        if (!canPlace(grid, shape, r, c)) continue;
+        const after = preview(grid, pieceTiles(piece, r, c)), lines = after.rows.length + after.cols.length, value = tidiness(after.grid) + 4 * lines;
+        best = Math.max(best, value); most = Math.max(most, lines); sum += value; spots++;
+        if (r === atR && c === atC) { mine = value; cleared = lines; }
+      }
+    const average = sum / spots;
+    if (best - average < 1e-6) return 'forced';
+    const share = (mine - average) / (best - average);
+    if (share > 1 - 1e-6 || (cleared && cleared === most)) return 'clean';
+    return share >= 0.75 || cleared ? 'near' : 'loose';
+  }
+
   // Can every one of these shapes be placed, in some order? Gives up after a budget.
   function solvable(grid, shapes, budget = { left: 4000 }) {
     if (!shapes.length) return true;
@@ -204,7 +238,7 @@
 
   function newGame(best = 0, rng = Math.random, mode = 'classic') {
     const grid = emptyGrid();
-    return { mode, grid, hand: deal(grid, rng, mode), charges: 0, score: 0, best, streak: 0, idle: 0, lines: 0, topStreak: 0, over: false };
+    return { mode, grid, hand: deal(grid, rng, mode), charges: 0, score: 0, best, streak: 0, idle: 0, lines: 0, topStreak: 0, clean: 0, cleanFits: 0, over: false };
   }
 
   // A grout charge fits any gap, so holding one always leaves a move.
@@ -213,7 +247,8 @@
   const linePoints = (lines, streak) => 10 * (lines * (lines + 1) / 2) * Math.max(1, streak);
 
   // Puts tiles on the board and works out everything that follows.
-  function land(state, tiles, hand, charges, poured, rng) {
+  function land(state, tiles, hand, charges, fit, rng) {
+    const poured = fit === null;
     const { grid, rows, cols, cleared, fired, blasted } = preview(state.grid, tiles);
     const lines = rows.length + cols.length;
 
@@ -223,15 +258,18 @@
 
     const won = fired.filter((f) => f.power === POWER.GROUT).length, kept = Math.min(MAX_CHARGES, charges + won), spare = charges + won - kept;
     const swept = lines > 0 && grid.every((v) => !v);
-    const gained = tiles.length + (lines ? linePoints(lines, streak) : 0) + blasted * BLAST_POINTS * Math.max(1, streak) + spare * SPARE_POINTS + (swept ? BOARD_BONUS : 0);
+    // Almost-best and forced moves keep a clean run going without paying; only a loose one ends it
+    const clean = fit === 'clean' ? state.clean + 1 : fit === 'loose' ? 0 : state.clean;
+    const bonus = fit === 'clean' ? CLEAN_POINTS * Math.min(CLEAN_CAP, clean) : 0;
+    const gained = tiles.length + bonus + (lines ? linePoints(lines, streak) : 0) + blasted * BLAST_POINTS * Math.max(1, streak) + spare * SPARE_POINTS + (swept ? BOARD_BONUS : 0);
 
     const dealt = hand.every((p) => !p);
     if (dealt) hand = deal(grid, rng, state.mode, state.lines + lines);
 
     const score = state.score + gained;
     return {
-      state: { mode: state.mode, grid, hand, charges: kept, score, best: Math.max(state.best, score), streak, idle, lines: state.lines + lines, topStreak: Math.max(state.topStreak, streak), over: isOver(grid, hand, kept) },
-      rows, cols, cleared, fired, lines, gained, spare, swept, dealt,
+      state: { mode: state.mode, grid, hand, charges: kept, score, best: Math.max(state.best, score), streak, idle, lines: state.lines + lines, topStreak: Math.max(state.topStreak, streak), clean, cleanFits: state.cleanFits + (fit === 'clean'), over: isOver(grid, hand, kept) },
+      rows, cols, cleared, fired, lines, gained, fit, bonus, spare, swept, dealt,
       cells: tiles.map(([k]) => k),
     };
   }
@@ -240,13 +278,13 @@
   function play(state, slot, r, c, rng = Math.random) {
     const piece = state.hand[slot];
     if (state.over || !piece || !canPlace(state.grid, SHAPES[piece.shape], r, c)) return null;
-    return land(state, pieceTiles(piece, r, c), state.hand.map((p, i) => (i === slot ? null : p)), state.charges, false, rng);
+    return land(state, pieceTiles(piece, r, c), state.hand.map((p, i) => (i === slot ? null : p)), state.charges, judge(state.grid, piece, r, c), rng);
   }
 
   // Spends a grout charge on the gap at square `k`. The hand and the streak's countdown are left alone.
   function pour(state, k, rng = Math.random) {
     const cells = state.mode === 'powered' && state.charges > 0 && !state.over && gapAt(state.grid, k);
-    return cells ? land(state, pourTiles(cells), state.hand, state.charges - 1, true, rng) : null;
+    return cells ? land(state, pourTiles(cells), state.hand, state.charges - 1, null, rng) : null;
   }
 
   // Accepts saved data only if it is a complete, sane game.
@@ -265,11 +303,12 @@
     const { grid, hand, score, best, streak, idle } = data;
     // Saves from before run stats existed simply start counting now
     const lines = count(data.lines) ? data.lines : 0, topStreak = count(data.topStreak) ? data.topStreak : streak;
-    return { mode, grid, hand, charges, score, best, streak, idle, lines, topStreak, over: isOver(grid, hand, charges) };
+    const clean = count(data.clean) ? data.clean : 0, cleanFits = count(data.cleanFits) ? data.cleanFits : 0;
+    return { mode, grid, hand, charges, score, best, streak, idle, lines, topStreak, clean, cleanFits, over: isOver(grid, hand, charges) };
   }
 
   return {
-    N, COLORS, SHAPES, STREAK_GRACE, BOARD_BONUS, POWER, GROUT_COLOR, MAX_POWERS, MAX_CHARGES, BLAST_POINTS, SPARE_POINTS,
+    N, COLORS, SHAPES, STREAK_GRACE, BOARD_BONUS, CLEAN_POINTS, CLEAN_CAP, POWER, GROUT_COLOR, MAX_POWERS, MAX_CHARGES, BLAST_POINTS, SPARE_POINTS,
     tile, colorOf, powerOf, emptyGrid, canPlace, fitsAnywhere, drop, pieceTiles, pourTiles, preview, gapAt, solvable, deal, newGame, play, pour, restore, linePoints,
   };
 });

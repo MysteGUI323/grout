@@ -61,8 +61,8 @@
   #guide b { display: block; font: 400 21px/1.1 var(--title); letter-spacing: .04em; color: #fff; }
   #guide button.main { margin-bottom: 0; }
   #finalArt { display: block; width: 100%; height: 96px; margin-top: 10px; }
-  #stats { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; }
-  #stats div { padding: 8px 12px 9px; border: 2.5px solid var(--line); border-radius: var(--wobble-2); background: var(--panel-2); }
+  #stats { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 16px; }
+  #stats div { padding: 8px 9px 9px; border: 2.5px solid var(--line); border-radius: var(--wobble-2); background: var(--panel-2); }
   #stats dt { font-size: 16px; color: var(--soft); }
   #stats dd { margin: 0; font: 400 30px/1.1 var(--title); letter-spacing: .04em; }
   dialog button { display: flex; align-items: center; justify-content: space-between; width: 100%; margin-top: 12px; padding: 0 20px; }
@@ -77,7 +77,7 @@
 <button id="menuButton" aria-label="Menu"><svg viewBox="0 0 28 28" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" aria-hidden="true"><path d="M3 6.5 25 5M3 14.5 21 13.5M3 23 25 22"/></svg></button>
 <dialog id="menu">
   <h2>Grout</h2>
-  <p id="rules">Fill a row or column to clear it. Keep clearing to build a streak.</p>
+  <p id="rules">Fill a row or column to clear it. Keep clearing to build a streak. Snug fits in a row score extra.</p>
   <button class="main" id="resume">Keep playing</button>
   <button id="mode"><span>Game mode</span><span data-value></span></button>
   <button id="powers"><span>What the powers do</span></button>
@@ -94,7 +94,7 @@
   <h2 id="endTitle"></h2>
   <canvas id="finalArt" role="img"></canvas>
   <p id="endNote"></p>
-  <dl id="stats"><div><dt>Lines cleared</dt><dd id="endLines"></dd></div><div><dt>Best streak</dt><dd id="endStreak"></dd></div></dl>
+  <dl id="stats"><div><dt>Lines</dt><dd id="endLines"></dd></div><div><dt>Streak</dt><dd id="endStreak"></dd></div><div><dt>Clean fits</dt><dd id="endClean"></dd></div></dl>
   <button class="main" id="again">Play again</button>
   <button id="endMode" class="center">Change mode</button>
 </dialog>

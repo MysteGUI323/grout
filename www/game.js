@@ -1,7 +1,7 @@
 /* Grout: drawing, touch and saving. The rules live in core.js. */
 (() => {
   'use strict';
-  const { N, SHAPES, STREAK_GRACE, POWER, GROUT_COLOR, MAX_CHARGES, colorOf, powerOf, tile } = Core;
+  const { N, SHAPES, STREAK_GRACE, CLEAN_CAP, POWER, GROUT_COLOR, MAX_CHARGES, colorOf, powerOf, tile } = Core;
   const $ = (id) => document.getElementById(id);
   const canvas = $('stage'), g = canvas.getContext('2d');
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -111,12 +111,12 @@
     p.lineWidth = ink; p.strokeStyle = INK; p.strokeText(text, x, y); p.fillStyle = fill; p.fillText(text, x, y);
   }
   // A white caption box, slightly tilted
-  function caption(p, text, x, y, size, tilt) {
+  function caption(p, text, x, y, size, tilt, fill = '#ffffff') {
     p.save(); p.translate(x, y); p.rotate(tilt);
     p.font = `400 ${size}px ${TITLE}`; p.textAlign = 'center'; p.textBaseline = 'middle';
     const w = p.measureText(text).width + size * 1.1, h = size * 1.45;
     p.fillStyle = INK; p.fillRect(-w / 2 + 3, -h / 2 + 4, w, h);
-    p.fillStyle = '#ffffff'; p.fillRect(-w / 2, -h / 2, w, h); p.lineWidth = 2.5; p.strokeStyle = INK; p.strokeRect(-w / 2, -h / 2, w, h);
+    p.fillStyle = fill; p.fillRect(-w / 2, -h / 2, w, h); p.lineWidth = 2.5; p.strokeStyle = INK; p.strokeRect(-w / 2, -h / 2, w, h);
     p.fillStyle = INK; p.fillText(text, 0, size * 0.06);
     p.restore();
   }
@@ -467,6 +467,13 @@
       g.save();
       g.globalAlpha = t < 0.78 ? 1 : Math.max(0, (1 - t) / 0.22);
       g.font = `400 ${n.size}px ${TITLE}`;
+      if (n.tag) { // a clean fit: just a small label over the piece
+        const half = g.measureText(n.tag).width / 2 + n.size * 0.6;
+        g.translate(Math.min(W - half - 4, Math.max(half + 4, n.x)), n.y - ease(t) * 16); g.scale(pop, pop);
+        caption(g, n.tag, 0, 0, n.size, -0.05, n.fill);
+        g.restore();
+        continue;
+      }
       const reach = g.measureText(n.word).width / 2 + n.size * 0.95, edge = reach * 1.12;
       g.translate(edge * 2 > W ? W / 2 : Math.min(W - edge, Math.max(edge, n.x)), n.y - ease(t) * 14); g.rotate(-0.09); g.scale(pop, pop);
       burst(g, reach, n.size * 1.6, 14, n.fill);
@@ -565,8 +572,11 @@
     return drag.aim?.k === found ? drag.aim : { k: found, cells: Core.gapAt(state.grid, found) };
   }
 
+  // How far a dragged piece floats above a finger, in cells. The gap also grows by REACH for every cell the
+  // finger moves up, so a thumb near the tray can place pieces in the top rows without stretching.
+  const LIFT = 2.5, POUR_LIFT = 1.5, REACH = 0.4;
   function moveTo(e) {
-    const lift = e.pointerType === 'mouse' ? 0.3 : 1.5, was = drag.aim; // keep the piece clear of the finger
+    const was = drag.aim, lift = e.pointerType === 'mouse' ? 0.3 : (drag.pour ? POUR_LIFT : LIFT) + (REACH * Math.max(0, drag.from - e.clientY)) / L.cell;
     if (drag.pour) {
       drag.x = e.clientX; drag.y = e.clientY - (0.5 + lift) * L.cell;
       drag.aim = gapNear(drag.x, drag.y);
@@ -589,7 +599,7 @@
     const slot = Math.floor((e.clientX - L.x + 8) / L.slotW);
     if (!pour && !state.hand[slot]) return;
     returning = null;
-    drag = pour ? { pour, id: e.pointerId } : { slot, id: e.pointerId };
+    drag = { pour, slot: pour ? -1 : slot, id: e.pointerId, from: e.clientY };
     try { canvas.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
     Sound.play('lift');
     moveTo(e);
@@ -639,6 +649,7 @@
     state = turn.state;
     learned = true;
     landed = { cells: turn.cells.filter((k) => state.grid[k]), at: now };
+    const flawless = state.clean >= CLEAN_CAP, cleanTag = turn.bonus && `${flawless ? 'FLAWLESS' : state.clean > 1 ? `CLEAN ×${state.clean}` : 'CLEAN'} +${turn.bonus}`;
     if (turn.dealt) dealtAt = now + (turn.lines ? 160 : 40);
     Sound.play(poured ? 'pour' : 'set');
     buzz(turn.fired.length ? 90 : turn.lines ? 30 + 15 * Math.min(turn.lines, 4) : 12);
@@ -666,7 +677,7 @@
         if (!calm) for (let i = 0; i < 4; i++) chips.push({ at: at + 40, color: i % 3 ? PAINT[color][0] : '#ffffff', x: x + (c + Math.random()) * cell, y: y + (r + Math.random()) * cell, vx: (Math.random() - 0.5) * 170, vy: -30 - Math.random() * 110, spin: (Math.random() - 0.5) * 12, s: cell * (0.07 + Math.random() * 0.09) });
       }
       const chain = turn.fired.some((f) => f.wave), star = turn.fired.find((f) => f.power !== POWER.GROUT) || turn.fired[0], grout = turn.fired.some((f) => f.power === POWER.GROUT);
-      const said = callout(state.streak), call = said || (chain ? [`CHAIN ×${turn.fired.length}!`, 'righteous'] : turn.spare ? ['GROUT FULL: BONUS!'] : grout ? ['+1 GROUT'] : null);
+      const said = callout(state.streak), call = said || (chain ? [`CHAIN ×${turn.fired.length}!`, 'righteous'] : turn.spare ? ['GROUT FULL: BONUS!'] : grout ? ['+1 GROUT'] : cleanTag ? [cleanTag] : null);
       const [word, fill] = star && turn.lines < 3 ? POWER_WORDS[star.power] : HITS[Math.min(turn.lines, 4)], big = 38 + Math.min(turn.lines, 4) * 4, points = `+${turn.gained.toLocaleString('en-US')}`;
       const keep = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
       if (turn.swept) notes = [{ word: 'SPOTLESS!', points, x: W / 2, y: y + size / 2, size: 50, fill: '#e5484d', at: now, life: 2200 }];
@@ -674,7 +685,15 @@
       Sound.play('clear', { lines: turn.lines, streak: state.streak, swept: turn.swept });
       if (turn.swept) Sound.play('sweep');
       announce(turn.swept ? 'righteous' : call?.[1] || praise(turn.lines + turn.fired.length), turn.swept ? 0.7 : 0.3);
-    } else if (hadStreak > 1 && !state.streak) Sound.play('lost');
+    } else {
+      if (cleanTag) {
+        const col = turn.cells.reduce((sum, k) => sum + (k % N) + 0.5, 0) / turn.cells.length, top = Math.floor(Math.min(...turn.cells) / N);
+        notes = [{ tag: cleanTag, x: x + col * cell, y: Math.max(y + 16, y + top * cell - 4), size: flawless ? 24 : 20, fill: flawless ? GOLD : '#ffffff', at: now, life: 900 }];
+        if (state.clean === CLEAN_CAP) announce('nice', 0.25);
+      }
+      if (hadStreak > 1 && !state.streak) Sound.play('lost');
+      else if (cleanTag) Sound.play('clean', { run: Math.min(state.clean, CLEAN_CAP) });
+    }
     save();
     words();
     if (state.over) finish(turn.lines ? 900 + (turn.fired.at(-1)?.wave ?? 0) * 200 : 250);
@@ -696,6 +715,7 @@
         $('endTitle').textContent = record ? 'New best score!' : 'No room left!';
         $('endNote').textContent = record ? (bestBefore ? `Your old best was ${bestBefore.toLocaleString('en-US')}.` : 'That’s the one to beat.') : `Your best is ${state.best.toLocaleString('en-US')}.`;
         $('endLines').textContent = state.lines.toLocaleString('en-US');
+        $('endClean').textContent = state.cleanFits.toLocaleString('en-US');
         $('endStreak').textContent = state.topStreak > 1 ? `×${state.topStreak}` : 'None';
         if (!$('ending').open) $('ending').showModal();
         const art = $('finalArt'), w = art.clientWidth, h = art.clientHeight, p = art.getContext('2d'), text = state.score.toLocaleString('en-US');

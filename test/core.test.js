@@ -19,7 +19,7 @@ test('pieces cannot overlap or leave the board', () => {
 
 test('a placement scores its tiles and uses up the piece', () => {
   const t = Core.play(game({ hand: [DOT, DOT, null] }), 0, 3, 3);
-  assert.equal(t.gained, 1);
+  assert.equal(t.gained - t.bonus, 1);
   assert.equal(t.state.hand[0], null);
   assert.equal(t.state.grid[3 * N + 3], 2);
 });
@@ -29,7 +29,7 @@ test('filling a row clears it', () => {
   const t = Core.play(game({ grid, hand: [DOT, DOT, null] }), 0, 4, 7);
   assert.deepEqual(t.rows, [4]);
   assert.equal(t.cleared.size, 8);
-  assert.equal(t.gained, 1 + 10);
+  assert.equal(t.gained - t.bonus, 1 + 10);
   assert.equal(t.state.grid.filter(Boolean).length, 1);
 });
 
@@ -38,20 +38,20 @@ test('a crossing row and column clear together', () => {
   const t = Core.play(game({ grid, hand: [DOT, DOT, null] }), 0, 7, 7);
   assert.equal(t.lines, 2);
   assert.equal(t.cleared.size, 15);
-  assert.equal(t.gained, 1 + 30);
+  assert.equal(t.gained - t.bonus, 1 + 30);
 });
 
 test('emptying the board earns the bonus', () => {
   const t = Core.play(game({ grid: gridWith(range(7).map((c) => [4, c])), hand: [DOT, DOT, null] }), 0, 4, 7);
   assert.equal(t.swept, true);
-  assert.equal(t.gained, 1 + 10 + Core.BOARD_BONUS);
+  assert.equal(t.gained - t.bonus, 1 + 10 + Core.BOARD_BONUS);
 });
 
 test('streaks multiply clears and lapse after three idle placements', () => {
   const grid = gridWith([...range(7).map((c) => [4, c]), [0, 0]]);
   let t = Core.play(game({ grid, hand: [DOT, DOT, DOT], streak: 2 }), 0, 4, 7);
   assert.equal(t.state.streak, 3);
-  assert.equal(t.gained, 1 + 30);
+  assert.equal(t.gained - t.bonus, 1 + 30);
   let s = { ...t.state, hand: [DOT, DOT, DOT] };
   s = Core.play(s, 0, 2, 2).state; assert.equal(s.streak, 3);
   s = Core.play(s, 1, 2, 4).state; assert.equal(s.streak, 3);

@@ -63,12 +63,12 @@ test('grout tiles add charges up to three, then pay points instead', () => {
   const some = finishRow(grid, { charges: 2 }), full = finishRow(grid, { charges: 3 });
   assert.deepEqual([some.state.charges, some.spare], [3, 0]);
   assert.deepEqual([full.state.charges, full.spare], [3, 1]);
-  assert.equal(full.gained - some.gained, Core.SPARE_POINTS);
+  assert.equal(full.gained - full.bonus - (some.gained - some.bonus), Core.SPARE_POINTS);
 });
 
 test('blocks destroyed by powers score on top of the line', () => {
   const plain = finishRow(board([[3, 3], [0, 0]])), blown = finishRow(board([[4, 3, tile(1, POWER.BOMB)], [3, 3], [0, 0]]));
-  assert.equal(blown.gained - plain.gained, Core.BLAST_POINTS);
+  assert.equal(blown.gained - blown.bonus - (plain.gained - plain.bonus), Core.BLAST_POINTS);
 });
 
 test('grout takes the exact shape of a small gap', () => {

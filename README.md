@@ -9,6 +9,8 @@ A block puzzle for Android with no ads, purchases, tracking or internet access. 
 - **Classic:** clear lines and keep your streak alive. Every set of three pieces can be placed in some order.
 - **Powered:** some pieces carry a power tile that goes off when its line clears, and powers can set each other off.
 
+In both modes, putting a piece in the tidiest spot available is a **clean fit**. Each one in a row pays more, up to five.
+
 | Tile | What it does |
 |---|---|
 | Bomb | Blows up the 3×3 around it |
@@ -37,7 +39,7 @@ This writes `Grout.apk`, for Android 8 or newer. The first build creates `androi
 ## Test the rules
 
 ```
-node --test test/core.test.js test/powers.test.js
+node --test test/core.test.js test/powers.test.js test/clean.test.js
 ```
 
 ## Where things are
