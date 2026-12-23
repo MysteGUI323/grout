@@ -2,7 +2,7 @@
    background track from music.js. */
 const Sound = (() => {
   'use strict';
-  let ctx, music, voice, echo, talking, band;
+  let ctx, music, voice, echo, talking, band, hiss;
   const semis = (n) => 2 ** (n / 12);
   const BAND = 0.2; // background music level
 
@@ -26,6 +26,7 @@ const Sound = (() => {
       const room = ctx.createConvolver(), soften = ctx.createBiquadFilter(), level = ctx.createGain();
       room.buffer = hall; soften.type = 'lowpass'; soften.frequency.value = 4200; level.gain.value = 0.2;
       echo.connect(soften).connect(room).connect(level).connect(limit);
+      unpackVoice();
     }
     // A sound that comes due off screen must not wake the music up
     if (ctx.state === 'suspended' && !window.document?.hidden) ctx.resume();
@@ -54,14 +55,18 @@ const Sound = (() => {
   }
 
   function noise(at, length, volume, from, to, type = 'bandpass', q = 1, options) {
-    const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * length), ctx.sampleRate), data = buffer.getChannelData(0);
-    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    // One stretch of noise serves every effect; each starts somewhere different in it
+    if (!hiss) {
+      hiss = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate);
+      const data = hiss.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    }
     const src = ctx.createBufferSource(), filter = ctx.createBiquadFilter();
-    src.buffer = buffer; filter.type = type; filter.Q.value = q;
+    src.buffer = hiss; src.loop = true; filter.type = type; filter.Q.value = q;
     filter.frequency.setValueAtTime(from, at);
     filter.frequency.exponentialRampToValueAtTime(to, at + length);
     src.connect(filter).connect(shape(at, length, volume, options));
-    src.start(at);
+    src.start(at, Math.random() * 3); src.stop(at + length);
   }
 
   // Brass section: detuned saws that scoop up to pitch, hold, and shake a little on long notes
@@ -161,10 +166,26 @@ const Sound = (() => {
 
   // ---- Announcer ----
   const lines = new Map();
+  function bytesOf(text) {
+    if (Uint8Array.fromBase64) return Uint8Array.fromBase64(text);
+    const raw = atob(text), bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return bytes;
+  }
+  // Unpacks his lines one at a time while the game is idle, so none holds up the move that needs it
+  function unpackVoice() {
+    const later = window.requestIdleCallback || ((job) => setTimeout(job, 50));
+    const next = () => {
+      if (typeof VOICE === 'undefined') return void setTimeout(next, 500); // still loading
+      const name = Object.keys(VOICE.lines).find((n) => !lines.has(n));
+      if (name) { line(name); later(next); }
+    };
+    later(next);
+  }
   function line(name) {
     if (!lines.has(name)) {
-      const raw = atob(VOICE.lines[name]), buffer = ctx.createBuffer(1, raw.length >> 1, VOICE.rate), data = buffer.getChannelData(0);
-      for (let i = 0; i < data.length; i++) { const v = raw.charCodeAt(i * 2) | (raw.charCodeAt(i * 2 + 1) << 8); data[i] = (v > 32767 ? v - 65536 : v) / 32768; }
+      const bytes = bytesOf(VOICE.lines[name]), view = new DataView(bytes.buffer), buffer = ctx.createBuffer(1, bytes.length >> 1, VOICE.rate), data = buffer.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = view.getInt16(i * 2, true) / 32768;
       lines.set(name, buffer);
     }
     return lines.get(name);
@@ -197,8 +218,7 @@ const Sound = (() => {
       script.src = 'music.js'; script.onload = done; script.onerror = fail;
       document.head.append(script);
     }).then(() => {
-      const raw = atob(window.MUSIC), bytes = new Uint8Array(raw.length);
-      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      const bytes = bytesOf(window.MUSIC);
       window.MUSIC = null; // decoded copy is all we need from here
       return ctx.decodeAudioData(bytes.buffer);
     });
@@ -242,6 +262,6 @@ const Sound = (() => {
       effects[name](t, detail);
       if (DIPS[name]) dip(t, DIPS[name](detail));
     },
-    say(name, delay) { if (this.on && this.voiceOn) say(name, delay); },
+    say(name, delay) { if (this.on && this.voiceOn && typeof VOICE !== 'undefined') say(name, delay); },
   };
 })();

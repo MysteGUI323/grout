@@ -49,11 +49,15 @@
   const snap = (v) => Math.round(v * dpr) / dpr;
 
   let dollopArt = null, hintArt = null;
+  // Anything that looks the same from one frame to the next is painted once and kept as a picture, so drawing
+  // a frame is mostly copying. All of it is thrown away when the layout changes.
+  let boardArt = null, boardOf = null, pieceArt = new WeakMap(), barArt = null, streakArt = null, shardArt = new Map();
   function layout() {
     dpr = Math.min(window.devicePixelRatio || 1, 3);
     W = innerWidth; H = innerHeight;
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
-    sprites = new Map(); glyphs = new Map(); dollopArt = hintArt = null;
+    sprites = new Map(); glyphs = new Map(); dollopArt = hintArt = boardArt = boardOf = barArt = streakArt = null; pieceArt = new WeakMap(); shardArt = new Map();
+    for (const n of notes) n.art = n.callArt = null;
     // Cells are a whole number of device pixels, so joined blocks have no hairline gaps.
     const strip = mode === 'powered' ? 58 : 0, room = H - 202 - strip; // the strip holds grout charges
     const cell = Math.floor(Math.max(20, Math.min((Math.min(W, 560) - 36) / N, room / (N + 3.3))) * dpr) / dpr;
@@ -127,6 +131,13 @@
     const p = c.getContext('2d'); p.scale(dpr, dpr);
     return [c, p];
   }
+  // A picture of something centred on (cx, cy), lined up with the screen's pixels so it lands there unblurred.
+  function stamp(cx, cy, halfW, halfH, paint) {
+    const left = snap(cx - halfW), top = snap(cy - halfH), [c, p] = sheet(halfW * 2, halfH * 2);
+    p.translate(cx - left, cy - top); paint(p);
+    return { c, dx: left - cx, dy: top - cy, w: c.width / dpr, h: c.height / dpr };
+  }
+  const place = (art, cx, cy, scale = 1) => g.drawImage(art.c, cx + art.dx * scale, cy + art.dy * scale, art.w * scale, art.h * scale);
 
   // Everything that never moves, painted once per screen size.
   function paintScene() {
@@ -268,9 +279,42 @@
     sprites.set(id, c);
     return c;
   }
-  function piece(p, x, y, size, drawn = size) {
-    const join = pieceJoins(p);
-    SHAPES[p.shape].cells.forEach(([r, c], i) => g.drawImage(sprite(p.power && p.at === i ? tile(p.color, p.power) : p.color, size, join[i]), x + c * drawn, y + r * drawn, drawn, drawn));
+  // The whole piece as one picture; `raised` adds the hard shadow it casts while it is being dragged.
+  const DROP = 7;
+  function piece(p, x, y, size, drawn = size, raised = false) {
+    if (!pieceArt.has(p)) pieceArt.set(p, new Map());
+    const kept = pieceArt.get(p), id = raised ? -size : size, k = drawn / size;
+    if (!kept.has(id)) {
+      const { w, h, cells } = SHAPES[p.shape], join = pieceJoins(p), [c, q] = sheet(w * size + (raised ? DROP + 1 : 0), h * size + (raised ? DROP + 1 : 0));
+      const tiles = () => cells.forEach(([r, col], i) => q.drawImage(sprite(p.power && p.at === i ? tile(p.color, p.power) : p.color, size, join[i]), col * size, r * size, size, size));
+      if (raised) {
+        q.shadowColor = 'rgb(3 6 16 / .8)'; q.shadowOffsetX = q.shadowOffsetY = DROP * dpr;
+        // Shadow first, then the piece, so one cell never shades the next
+        tiles(); q.shadowColor = 'transparent';
+      }
+      tiles();
+      kept.set(id, c);
+    }
+    const art = kept.get(id);
+    g.drawImage(art, x, y, (art.width / dpr) * k, (art.height / dpr) * k);
+  }
+  // Every tile on the board, repainted only after a move
+  function boardPicture() {
+    if (boardOf !== state.grid) {
+      const { cell, size } = L;
+      boardArt ||= sheet(size, size);
+      const [, p] = boardArt;
+      p.clearRect(0, 0, size, size);
+      for (let k = 0; k < N * N; k++) if (state.grid[k]) p.drawImage(sprite(state.grid[k], cell, boardJoins(state.grid, k)), (k % N) * cell, Math.floor(k / N) * cell, cell, cell);
+      boardOf = state.grid;
+    }
+    return boardArt[0];
+  }
+  // Which pieces in hand still have somewhere to go
+  let fits = [], fitsFor = null;
+  function placeable() {
+    if (fitsFor !== state) { fitsFor = state; fits = state.hand.map((p) => !!p && Core.fitsAnywhere(state.grid, SHAPES[p.shape])); }
+    return fits;
   }
 
   // ---- Score lettering: chunky white digits dipped in gold halftone, with a solid ink drop ----
@@ -293,14 +337,16 @@
     return made;
   }
   function number(p, text, x, y, size, room, hop = () => 0) {
-    const width = (s) => [...text].reduce((sum, ch) => sum + glyph(ch, s).wide + s * 0.02, 0);
-    while (size > 24 && width(size) > room) size -= 2;
+    // Digits are painted once at full size and scaled down for longer scores
+    const art = size, full = [...text].reduce((sum, ch) => sum + glyph(ch, art).wide + art * 0.02, 0);
+    while (size > 24 && (full * size) / art > room) size -= 2;
+    const k = size / art;
     [...text].forEach((ch, i) => {
-      const { c, wide, w, h, pad } = glyph(ch, size), lift = hop(text.length - i);
+      const made = glyph(ch, art), wide = made.wide * k, lift = hop(text.length - i);
       p.save();
       p.translate(x + wide / 2, y + [1.5, -2, 0.5, -1][i % 4] - lift * size * 0.2);
       p.rotate([-0.05, 0.035, -0.02, 0.05][i % 4]); p.scale(1 + lift * 0.14, 1 + lift * 0.14);
-      p.drawImage(c, -wide / 2 - pad, -h / 2, w, h);
+      p.drawImage(made.c, -wide / 2 - made.pad * k, (-made.h / 2) * k, made.w * k, made.h * k);
       p.restore();
       x += wide + size * 0.02;
     });
@@ -308,12 +354,13 @@
 
   // ---- Animation ----
   let drag = null, returning = null, fades = [], chips = [], notes = [], blasts = [], landed = null, shake = null;
-  let dealtAt = -1e9, endAt = 0, streakAt = -1e9, shownScore = state.score, shownText = '', hops = [], frameId = 0;
+  let dealtAt = -1e9, endAt = 0, streakAt = -1e9, shownScore = state.score, shownText = '', hops = [], frameId = 0, lastTick = 0;
   const ease = (t) => 1 - (1 - Math.min(1, Math.max(0, t))) ** 3;
   const redraw = () => { if (!frameId) frameId = requestAnimationFrame(tick); };
 
   function tick(now) {
-    frameId = 0;
+    const beat = Math.min(3, (now - lastTick) / (1000 / 60)); // how many 60ths of a second this frame covers
+    frameId = 0; lastTick = now;
     fades = fades.filter((f) => now < f.at + 260);
     chips = chips.filter((p) => now < p.at + 620);
     notes = notes.filter((n) => now < n.at + n.life);
@@ -321,7 +368,7 @@
     if (landed && now > landed.at + 180) landed = null;
     if (shake && now > shake.at + 260) shake = null;
     if (returning && now > returning.at + 170) returning = null;
-    if (shownScore !== state.score) shownScore = shownScore > state.score ? state.score : Math.min(state.score, shownScore + Math.max(1, Math.ceil((state.score - shownScore) / 8)));
+    if (shownScore !== state.score) shownScore = shownScore > state.score ? state.score : Math.min(state.score, shownScore + Math.max(1, Math.round((state.score - shownScore) * (1 - 0.875 ** beat))));
     draw(now);
     if (fades.length || chips.length || notes.length || blasts.length || landed || shake || returning || shownScore !== state.score || now < dealtAt + 420 || now < streakAt + 320 || hops.some((at) => now < at + 220) || (endAt && now < endAt + 900)) redraw();
   }
@@ -339,57 +386,73 @@
     number(g, text, x + 10, headY + 56, 74, plateW - (streaking ? 116 : 36), (i) => (hops[i] ? 1 - ease((now - hops[i]) / 220) : 0));
 
     if (streaking) {
-      const pop = calm ? 1 : 1 + 0.35 * (1 - ease((now - streakAt) / 300)), left = STREAK_GRACE - state.idle;
-      g.save(); g.translate(right - 40, headY + 52); g.rotate(0.09); g.scale(pop, pop);
-      burst(g, 56, 52, 12, state.streak > 4 ? '#8a4fe0' : '#e5484d');
-      lettering(g, 'STREAK', 0, -19, 15, '#ffffff', 4);
-      lettering(g, `×${state.streak}`, 0, 5, 36, GOLD, 7);
-      // One pip per move left to keep it alive
-      for (let i = 0; i < STREAK_GRACE; i++) { g.beginPath(); g.roundRect(-20 + i * 14, 25, 11, 7, 2); g.fillStyle = i < left ? '#ffffff' : 'rgb(6 7 11 / .55)'; g.fill(); g.lineWidth = 2; g.strokeStyle = INK; g.stroke(); }
-      g.restore();
+      const pop = calm ? 1 : 1 + 0.35 * (1 - ease((now - streakAt) / 300)), left = STREAK_GRACE - state.idle, id = `${state.streak}:${left}`;
+      if (streakArt?.id !== id) streakArt = { id, ...stamp(right - 40, headY + 52, 78, 74, (p) => {
+        p.rotate(0.09);
+        burst(p, 56, 52, 12, state.streak > 4 ? '#8a4fe0' : '#e5484d');
+        lettering(p, 'STREAK', 0, -19, 15, '#ffffff', 4);
+        lettering(p, `×${state.streak}`, 0, 5, 36, GOLD, 7);
+        // One pip per move left to keep it alive
+        for (let i = 0; i < STREAK_GRACE; i++) { p.beginPath(); p.roundRect(-20 + i * 14, 25, 11, 7, 2); p.fillStyle = i < left ? '#ffffff' : 'rgb(6 7 11 / .55)'; p.fill(); p.lineWidth = 2; p.strokeStyle = INK; p.stroke(); }
+      }) };
+      place(streakArt, right - 40, headY + 52, pop);
     }
 
     // Race to the best score
     const beaten = bestBefore > 0 && shownScore > bestBefore, label = beaten ? 'NEW BEST!' : bestBefore ? `BEST ${bestBefore.toLocaleString('en-US')}` : 'FIRST GAME';
-    const barY = headY + 111, full = size + 16;
-    g.font = `400 21px ${TITLE}`;
-    const barW = full - g.measureText(label).width - 22, part = bestBefore ? Math.min(1, shownScore / bestBefore) : 0;
-    g.save();
-    g.beginPath(); g.roundRect(x - 8, barY, barW, 14, [3, 6, 3, 6]); g.fillStyle = '#0b0e16'; g.fill();
+    const barY = headY + 111, full = size + 16, part = bestBefore ? Math.min(1, shownScore / bestBefore) : 0;
+    if (barArt?.label !== label) barArt = paintBar(label, beaten, x - 8, barY, full);
+    place(barArt.back, x - 8, barY);
     if (part > 0) {
-      g.save(); g.clip();
-      const fillW = Math.max(6, barW * part);
-      g.fillStyle = GOLD; g.fillRect(x - 8, barY, fillW, 14);
-      g.beginPath(); g.rect(x - 8, barY, fillW, 14); g.clip();
-      g.fillStyle = '#e09a12'; g.beginPath();
-      for (let d = -14; d < fillW; d += 14) { g.moveTo(x - 8 + d, barY + 14); g.lineTo(x + d, barY); g.lineTo(x + 6 + d, barY); g.lineTo(x - 2 + d, barY + 14); }
-      g.fill(); g.restore();
+      // Uncover as much of the full bar as the score has earned
+      const { c, dx, dy, h } = barArt.fill, shown = Math.max(6, barArt.w * part) - dx;
+      g.drawImage(c, 0, 0, shown * dpr, c.height, x - 8 + dx, barY + dy, shown, h);
     }
-    g.beginPath(); g.roundRect(x - 8, barY, barW, 14, [3, 6, 3, 6]); g.lineWidth = 2.5; g.strokeStyle = LINE; g.stroke();
-    g.textAlign = 'right'; g.textBaseline = 'middle'; g.fillStyle = beaten ? GOLD : '#ffffff';
-    g.fillText(label, x + size + 6, barY + 8);
-    g.restore();
+    place(barArt.rim, x - 8, barY);
+  }
+  function paintBar(label, beaten, x, y, full) {
+    const layer = (paint) => stamp(x, y, full + 4, 24, paint), track = (p) => { p.beginPath(); p.roundRect(0, 0, w, 14, [3, 6, 3, 6]); };
+    g.font = `400 21px ${TITLE}`;
+    const w = full - g.measureText(label).width - 22;
+    return {
+      label, w,
+      back: layer((p) => { track(p); p.fillStyle = '#0b0e16'; p.fill(); }),
+      fill: layer((p) => {
+        track(p); p.clip(); p.fillStyle = GOLD; p.fillRect(0, 0, w, 14);
+        p.fillStyle = '#e09a12'; p.beginPath();
+        for (let d = -14; d < w; d += 14) { p.moveTo(d, 14); p.lineTo(8 + d, 0); p.lineTo(14 + d, 0); p.lineTo(6 + d, 14); }
+        p.fill();
+      }),
+      rim: layer((p) => {
+        track(p); p.lineWidth = 2.5; p.strokeStyle = LINE; p.stroke();
+        p.font = `400 21px ${TITLE}`; p.textAlign = 'right'; p.textBaseline = 'middle'; p.fillStyle = beaten ? GOLD : '#ffffff'; p.fillText(label, full - 2, 8);
+      }),
+    };
   }
 
   function draw(now = performance.now()) {
     const { cell, size, x, y, shelfY, shelfH, mini } = L;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, canvas.width, canvas.height);
-    if (shake) { const t = (now - shake.at) / 260, a = shake.power * (1 - t) * dpr; g.translate(Math.round(Math.sin(t * 34) * a), Math.round(Math.cos(t * 27) * a)); }
-    g.drawImage(scene, 0, 0);
-    g.scale(dpr, dpr);
+    let offX = 0, offY = 0;
+    if (shake) { const t = (now - shake.at) / 260, a = shake.power * (1 - t) * dpr; offX = Math.round(Math.sin(t * 34) * a); offY = Math.round(Math.cos(t * 27) * a); }
+    g.drawImage(scene, offX, offY);
+    g.setTransform(dpr, 0, 0, dpr, offX, offY);
 
     drawHeader(now);
 
     const aim = drag?.aim, held = drag && !drag.pour && state.hand[drag.slot], will = aim?.will;
     if (mode === 'powered') drawCharges(now);
 
-    for (let k = 0; k < N * N; k++) {
-      if (!state.grid[k]) continue;
-      const tx = x + (k % N) * cell, ty = y + Math.floor(k / N) * cell;
-      g.globalAlpha = endAt ? 1 - ease((now - endAt - Math.floor(k / N) * 60) / 300) * 0.72 : 1;
-      g.drawImage(sprite(state.grid[k], cell, boardJoins(state.grid, k)), tx, ty, cell, cell);
-      if (landed?.cells.includes(k)) { g.globalAlpha = 0.75 * (1 - ease((now - landed.at) / 180)); g.fillStyle = '#ffffff'; g.fillRect(tx, ty, cell, cell); }
+    const board = boardPicture();
+    if (!endAt) g.drawImage(board, x, y, size, size);
+    else for (let r = 0, band = board.height / N; r < N; r++) { // the board dims row by row
+      g.globalAlpha = 1 - ease((now - endAt - r * 60) / 300) * 0.72;
+      g.drawImage(board, 0, r * band, board.width, band, x, y + r * cell, size, cell);
+    }
+    if (landed) {
+      g.globalAlpha = 0.75 * (1 - ease((now - landed.at) / 180)); g.fillStyle = '#ffffff';
+      for (const k of landed.cells) g.fillRect(x + (k % N) * cell, y + Math.floor(k / N) * cell, cell, cell);
     }
     g.globalAlpha = 1;
 
@@ -425,19 +488,20 @@
     for (const p of chips) {
       const t = (now - p.at) / 620;
       if (t < 0) continue;
-      g.save();
-      g.globalAlpha = 1 - t; g.fillStyle = p.color;
-      g.translate(p.x + p.vx * t, p.y + p.vy * t + 190 * t * t); g.rotate(p.spin * t);
-      g.beginPath(); g.moveTo(-p.s, -p.s * 0.6); g.lineTo(p.s, -p.s * 0.2); g.lineTo(-p.s * 0.2, p.s); g.fill();
-      g.restore();
+      const turn = p.spin * t, cos = Math.cos(turn) * p.s * dpr, sin = Math.sin(turn) * p.s * dpr;
+      g.globalAlpha = 1 - t;
+      g.setTransform(cos, sin, -sin, cos, offX + (p.x + p.vx * t) * dpr, offY + (p.y + p.vy * t + 190 * t * t) * dpr);
+      g.drawImage(shard(p.color), -1.2, -1.2, 2.4, 2.4);
     }
+    g.setTransform(dpr, 0, 0, dpr, offX, offY);
     g.globalAlpha = 1;
     for (const b of blasts) if (now >= b.at) drawBlast(b, (now - b.at) / b.life);
 
+    const canGo = placeable();
     state.hand.forEach((p, i) => {
       if (!p || drag?.slot === i || returning?.slot === i) return;
       const shape = SHAPES[p.shape], rise = ease((now - dealtAt - i * 70) / 240), home = homeOf(i, shape);
-      g.globalAlpha = rise * (Core.fitsAnywhere(state.grid, shape) ? 1 : 0.35);
+      g.globalAlpha = rise * (canGo[i] ? 1 : 0.35);
       piece(p, home.x, snap(home.y + (1 - rise) * 24), mini);
       g.globalAlpha = 1;
     });
@@ -453,42 +517,60 @@
     // Over a gap, the dollop hangs back toward the finger so the fill stays in view
     if (drag?.pour) dollop(drag.x, drag.y + (aim ? cell * 0.95 : 0), aim ? cell * 0.6 : cell);
     else if (drag) {
-      g.shadowColor = 'rgb(3 6 16 / .8)'; g.shadowOffsetX = g.shadowOffsetY = 7 * dpr;
-      // Shadow first, then the piece, so one cell never shades the next
-      piece(held, snap(drag.x), snap(drag.y), cell);
-      g.shadowColor = 'transparent'; g.shadowOffsetX = g.shadowOffsetY = 0;
-      piece(held, snap(drag.x), snap(drag.y), cell);
+      piece(held, snap(drag.x), snap(drag.y), cell, cell, true);
     }
 
     for (const n of notes) {
       const t = (now - n.at) / n.life;
       if (t < 0) continue;
       const pop = calm ? 1 : Math.min(1, t * 10) * (1 + 0.22 * Math.sin(Math.PI * Math.min(1, t * 5)));
-      g.save();
+      if (pop < 0.001) continue; // nothing to see yet, and the frame a piece lands in is busy enough
+      if (!n.art) paintNote(n);
+      const still = Math.abs(pop - 1) < 0.001, cy = n.y - ease(t) * n.drift;
       g.globalAlpha = t < 0.78 ? 1 : Math.max(0, (1 - t) / 0.22);
-      g.font = `400 ${n.size}px ${TITLE}`;
-      if (n.tag) { // a clean fit: just a small label over the piece
-        const half = g.measureText(n.tag).width / 2 + n.size * 0.6;
-        g.translate(Math.min(W - half - 4, Math.max(half + 4, n.x)), n.y - ease(t) * 16); g.scale(pop, pop);
-        caption(g, n.tag, 0, 0, n.size, -0.05, n.fill);
-        g.restore();
-        continue;
-      }
-      const reach = g.measureText(n.word).width / 2 + n.size * 0.95, edge = reach * 1.12;
-      g.translate(edge * 2 > W ? W / 2 : Math.min(W - edge, Math.max(edge, n.x)), n.y - ease(t) * 14); g.rotate(-0.09); g.scale(pop, pop);
-      burst(g, reach, n.size * 1.6, 14, n.fill);
-      lettering(g, n.word, 0, -n.size * 0.24, n.size);
-      lettering(g, n.points, 0, n.size * 0.62, n.size * 0.68, GOLD);
-      if (n.call && t > 0.22) caption(g, n.call, 0, n.size * 1.5, n.size * 0.62, 0.05);
-      g.restore();
+      place(n.art, n.cx, still ? snap(cy) : cy, still ? 1 : pop);
+      if (n.call && t > 0.22) place(n.callArt ||= paintCall(n), n.cx, still ? snap(cy) : cy, still ? 1 : pop);
     }
+    g.globalAlpha = 1;
+  }
+  function paintNote(n) {
+    g.font = `400 ${n.size}px ${TITLE}`;
+    if (n.tag) { // a clean fit: just a small label over the piece
+      const half = g.measureText(n.tag).width / 2 + n.size * 0.6;
+      n.cx = snap(Math.min(W - half - 4, Math.max(half + 4, n.x))); n.drift = 16;
+      n.art = stamp(n.cx, 0, half + 12, n.size + half * 0.06 + 10, (p) => caption(p, n.tag, 0, 0, n.size, -0.05, n.fill));
+      return;
+    }
+    const reach = g.measureText(n.word).width / 2 + n.size * 0.95, edge = reach * 1.12, tall = n.size * 1.6;
+    n.cx = snap(edge * 2 > W ? W / 2 : Math.min(W - edge, Math.max(edge, n.x))); n.drift = 14;
+    n.art = stamp(n.cx, 0, edge + tall * 0.1 + 16, tall * 1.12 + edge * 0.1 + 16, (p) => {
+      p.rotate(-0.09);
+      burst(p, reach, tall, 14, n.fill);
+      lettering(p, n.word, 0, -n.size * 0.24, n.size);
+      lettering(p, n.points, 0, n.size * 0.62, n.size * 0.68, GOLD);
+    });
+  }
+  function paintCall(n) {
+    g.font = `400 ${n.size * 0.62}px ${TITLE}`;
+    const half = g.measureText(n.call).width / 2 + n.size;
+    return stamp(n.cx, 0, half + 12, n.size * 2.2 + half * 0.1 + 8, (p) => { p.rotate(-0.09); caption(p, n.call, 0, n.size * 1.5, n.size * 0.62, 0.05); });
+  }
+  // A scrap of broken tile, in a square from -1.2 to 1.2
+  function shard(color) {
+    if (!shardArt.has(color)) {
+      const s = L.cell * 0.16, [c, p] = sheet(s * 2.4, s * 2.4);
+      p.scale(c.width / dpr / 2.4, c.height / dpr / 2.4); p.translate(1.2, 1.2);
+      p.fillStyle = color; p.beginPath(); p.moveTo(-1, -0.6); p.lineTo(1, -0.2); p.lineTo(-0.2, 1); p.fill();
+      shardArt.set(color, c);
+    }
+    return shardArt.get(color);
   }
   // Charges still in flight, in hand or on their way back are not in their wells
   function drawCharges(now) {
     const away = blasts.filter((b) => b.power === POWER.GROUT && !b.spare).length + (drag?.pour || returning?.pour ? 1 : 0);
     for (let i = 0; i < state.charges - away; i++) dollop(wellX(i), L.stripY + 18, 26);
     const room = L.x + L.size - wellX(MAX_CHARGES - 1) - 28;
-    const stuck = !state.over && state.charges && !state.hand.some((p) => p && Core.fitsAnywhere(state.grid, SHAPES[p.shape]));
+    const stuck = !state.over && state.charges && !placeable().includes(true);
     const hint = stuck ? 'NO ROOM? USE GROUT!' : state.charges ? 'DRAG ONTO A GAP' : '';
     if (!hint || room < 80 || endAt) return;
     if (hintArt?.hint !== hint) {
@@ -809,6 +891,12 @@
   addEventListener('resize', () => { putBack(false); layout(); });
   layout(); words();
   // Lettering is cached as pictures, so repaint once the real font is ready.
-  document.fonts.load(`40px Bangers`).then(layout, () => {});
+  document.fonts.load(`40px Bangers`).then(() => {
+    layout();
+    // Paint the digits while nothing is happening, so the score never has to stop for one mid-move
+    const digits = [...'0123456789,'], next = () => { if (digits.length) { glyph(digits.pop(), 74); later(next); } };
+    const later = window.requestIdleCallback || ((job) => setTimeout(job, 30));
+    later(next);
+  }, () => {});
   if (state.over) finish(100);
 })();
