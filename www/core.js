@@ -177,6 +177,7 @@
   function judge(grid, piece, atR, atC) {
     const shape = SHAPES[piece.shape];
     let best = -Infinity, sum = 0, spots = 0, mine = 0, most = 0, cleared = 0;
+    if (isEmpty(preview(grid, pieceTiles(piece, atR, atC)).grid)) return 'clean';
     for (let r = 0; r + shape.h <= N; r++)
       for (let c = 0; c + shape.w <= N; c++) {
         if (!canPlace(grid, shape, r, c)) continue;
@@ -214,12 +215,129 @@
     return pool[pool.length - 1];
   }
 
-  // Every classic hand can be fully placed in at least one order. A powered hand only promises one piece that fits.
+  // ---- Planning a full clear ----
+  // Boards here are two 32-bit masks, squares 0-31 and 32-63. LAY[shape][k] is the piece laid with its first
+  // square, in reading order, on square k.
+  const maskOf = (keys) => { let lo = 0, hi = 0; for (const k of keys) { if (k < 32) lo |= 1 << k; else hi |= 1 << (k - 32); } return { lo, hi }; };
+  const LAY = SHAPES.map((shape) => Array.from({ length: N * N }, (_, k) => {
+    const r = Math.floor(k / N), c = (k % N) - shape.cells[0][1];
+    if (c < 0 || c + shape.w > N || r + shape.h > N) return null;
+    return { r, c, ...maskOf(shape.cells.map(([dr, dc]) => (r + dr) * N + c + dc)) };
+  }));
+  // The same thing in flat lists, for speed: [shape * 64 + k], with size 0 where the piece would run off the board
+  const LAY_LO = Int32Array.from(LAY.flat(), (p) => (p ? p.lo : 0)), LAY_HI = Int32Array.from(LAY.flat(), (p) => (p ? p.hi : 0));
+  const LAY_SIZE = Uint8Array.from(LAY.flat(), (p, i) => (p ? SHAPES[i >> 6].cells.length : 0));
+  const BITS = Uint8Array.from({ length: 256 }, (_, i) => { let n = 0; for (; i; i &= i - 1) n++; return n; });
+  const MOST = 9; // squares in the biggest piece
+  const ROUTE_LOOKS = 24, ROUTE_PICKS = 6, ROUTE_WORK = 800; // how hard to look for a good route
+  // How many crumbs a route of one, two or three hands may use: a single square counts 2, a double 1. Any looser
+  // and even careless games stop ending; any tighter and most boards have no route.
+  const MOST_CRUMBS = [4, 6, 8];
+
+  // The fewest pieces that could possibly fill these squares: at least one for every separate clump
+  function atLeast(gaps) {
+    const open = new Uint8Array(N * N);
+    let pieces = 0;
+    for (const k of gaps) open[k] = 1;
+    for (const first of gaps) {
+      if (!open[first]) continue;
+      const clump = [first];
+      open[first] = 0;
+      for (let i = 0; i < clump.length; i++) {
+        const r = clump[i] >> 3, c = clump[i] & 7;
+        for (let y = Math.max(0, r - 1); y <= r + 1 && y < N; y++) for (let x = Math.max(0, c - 1); x <= c + 1 && x < N; x++)
+          if (open[y * N + x]) { open[y * N + x] = 0; clump.push(y * N + x); }
+      }
+      const { lo, hi } = maskOf(clump);
+      pieces += LAY.some((lay) => lay[first] && lay[first].lo === lo && lay[first].hi === hi) ? 1 : Math.max(2, Math.ceil(clump.length / MOST));
+    }
+    return pieces;
+  }
+
+  // Sets of rows and columns that hold every block, fewest squares left to fill first. Fill one and the board empties.
+  function covers(grid) {
+    const rows = new Uint8Array(N), need = new Uint8Array(256), found = [];
+    let filled = 0, used = 0;
+    for (let k = 0; k < N * N; k++) if (grid[k]) { rows[k >> 3] |= 1 << (k & 7); used |= 1 << (k >> 3); filled++; }
+    for (let s = 255; s >= 0; s--) { // s is the rows; need[s] the columns that must go with them
+      if (s < 255) { const low = ~s & -~s; need[s] = need[s | low] | rows[31 - Math.clz32(low)]; }
+      if (s & ~used) continue;
+      const a = BITS[s], b = BITS[need[s]];
+      found.push({ rows: s, cols: need[s], left: N * (a + b) - a * b - filled });
+    }
+    return found.sort((a, b) => a.left - b.left).slice(0, ROUTE_LOOKS).map((o) => {
+      const gaps = [];
+      for (let k = 0; k < N * N; k++) if (!grid[k] && ((o.rows >> (k >> 3)) & 1 || (o.cols >> (k & 7)) & 1)) gaps.push(k);
+      return { left: o.left, atLeast: atLeast(gaps), ...maskOf(gaps) };
+    });
+  }
+
+  // Splits the marked squares into at most `pieces` pieces, trying shapes in the order given
+  function split(lo, hi, left, pieces, order, work, path = []) {
+    if (!left) return path;
+    if (left > pieces * MOST || work.left-- <= 0) return null;
+    const k = lo ? 31 - Math.clz32(lo & -lo) : 63 - Math.clz32(hi & -hi);
+    for (const shape of order) {
+      const i = shape * 64 + k, size = LAY_SIZE[i];
+      if (!size || size > left || left - size > (pieces - 1) * MOST || LAY_LO[i] & ~lo || LAY_HI[i] & ~hi) continue;
+      path.push({ shape, r: LAY[shape][k].r, c: LAY[shape][k].c });
+      if (split(lo & ~LAY_LO[i], hi & ~LAY_HI[i], left - size, pieces - 1, order, work, path)) return path;
+      path.pop();
+    }
+    return null;
+  }
+
+  const shuffle = (list, rng) => { for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; } return list; };
+  const isEmpty = (grid) => grid.every((v) => !v);
+  // Plays pieces in the order given and returns the board they leave, or null if one doesn't fit
+  function follow(grid, steps) {
+    for (const s of steps) {
+      if (!canPlace(grid, SHAPES[s.shape], s.r, s.c)) return null;
+      grid = preview(grid, pieceTiles({ color: 1, ...s }, s.r, s.c)).grid;
+    }
+    return grid;
+  }
+
+  // Pieces and spots that take a board to completely empty, in as few hands as it can find. Returns null if that
+  // would take more than three hands, or too many crumbs: those make for dull hands and a game that never ends.
+  function planClear(grid, rng = Math.random, heat = 0) {
+    const options = covers(grid);
+    for (const pieces of [3, 6, 9]) {
+      const work = { left: ROUTE_WORK }, wanted = pieces === 3 ? ROUTE_PICKS : 3;
+      let best = null, bestRank = -Infinity, found = 0;
+      for (let round = 0; round < 4 && found < wanted && work.left > 0; round++)
+        for (const o of options) {
+          if (o.atLeast > pieces || o.left > pieces * MOST || found >= wanted || work.left <= 0) continue;
+          const order = SHAPES.map((s, i) => [i, -Math.log(1 - rng()) / (s.weight * (s.cells.length / 4) ** (1 + heat * HEAT_SIZE))]).sort((a, b) => a[1] - b[1]).map(([i]) => i);
+          const share = { left: Math.min(work.left, 150) }, before = share.left, path = split(o.lo, o.hi, o.left, pieces, order, share);
+          work.left -= before - share.left + 1;
+          if (!path) continue;
+          for (let t = 0; t < 6; t++) {
+            const end = follow(grid, shuffle(path, rng));
+            if (!end || !isEmpty(end)) continue;
+            const crumbs = path.reduce((sum, s) => sum + ([0, 2, 1][SHAPES[s.shape].cells.length] || 0), 0);
+            if (crumbs > MOST_CRUMBS[pieces / 3 - 1]) break;
+            const rank = 1.5 * rng() - crumbs;
+            found++;
+            if (rank > bestRank) { best = path; bestRank = rank; }
+            break;
+          }
+        }
+      if (best) return best;
+    }
+    return null;
+  }
+
+  // Every hand is the start of a route to an empty board, planned afresh from wherever the last one left things.
+  // With no good route (or nothing to clear), it's any three pieces: all placeable in some order in classic, and
+  // at least one that fits in powered.
   function deal(grid, rng = Math.random, mode = 'classic', lines = 0) {
     const all = SHAPES.map((_, i) => i), powered = mode === 'powered', heat = powered ? Math.min(1, lines / HEAT_LINES) : 0;
     const small = all.filter((i) => SHAPES[i].cells.length <= 3);
+    const route = (!isEmpty(grid) && planClear(grid, rng, heat)) || [];
     let hand = [0, 0, 0]; // three single tiles always fit
-    for (let attempt = 0; attempt < 80; attempt++) {
+    if (route.length) hand = [0, 1, 2].map((i) => (route[i] ? route[i].shape : pick(all, rng, heat)));
+    else for (let attempt = 0; attempt < 80; attempt++) {
       const pool = attempt < 50 ? all : small;
       const tryHand = [pick(pool, rng, heat), pick(pool, rng, heat), pick(pool, rng, heat)];
       if (powered ? tryHand.some((i) => fitsAnywhere(grid, SHAPES[i])) : solvable(grid, tryHand.map((i) => SHAPES[i]))) { hand = tryHand; break; }
@@ -228,12 +346,15 @@
     const colors = Array.from({ length: COLORS }, (_, i) => i + 1);
     const pieces = hand.map((shape) => ({ shape, color: colors.splice(Math.floor(rng() * colors.length), 1)[0] }));
     if (powered && grid.filter(powerOf).length < MAX_POWERS && rng() < POWER_CHANCE[0] + (POWER_CHANCE[1] - POWER_CHANCE[0]) * heat) {
-      const lucky = pieces[Math.floor(rng() * 3)];
       let roll = rng() * POWER_WEIGHTS.reduce((sum, [, w]) => sum + w, 0);
-      lucky.power = POWER_WEIGHTS.find(([, w]) => (roll -= w) < 0)[0];
-      lucky.at = Math.floor(rng() * SHAPES[lucky.shape].cells.length);
+      const power = POWER_WEIGHTS.find(([, w]) => (roll -= w) < 0)[0];
+      const spots = shuffle(pieces.flatMap((p, i) => SHAPES[p.shape].cells.map((_, at) => ({ i, at }))), rng);
+      // If this hand can empty the board, the power mustn't go off in a way that spoils it
+      const spares = (s) => { const end = follow(grid, route.map((step, i) => ({ ...step, ...pieces[i], ...(i === s.i && { power, at: s.at }) }))); return end && isEmpty(end); };
+      const { i, at } = (route.length && route.length <= 3 && spots.find(spares)) || spots[0];
+      Object.assign(pieces[i], { power, at });
     }
-    return pieces;
+    return shuffle(pieces, rng); // working out the order is the player's job
   }
 
   function newGame(best = 0, rng = Math.random, mode = 'classic') {
@@ -309,6 +430,6 @@
 
   return {
     N, COLORS, SHAPES, STREAK_GRACE, BOARD_BONUS, CLEAN_POINTS, CLEAN_CAP, POWER, GROUT_COLOR, MAX_POWERS, MAX_CHARGES, BLAST_POINTS, SPARE_POINTS,
-    tile, colorOf, powerOf, emptyGrid, canPlace, fitsAnywhere, drop, pieceTiles, pourTiles, preview, gapAt, solvable, deal, newGame, play, pour, restore, linePoints,
+    tile, colorOf, powerOf, emptyGrid, canPlace, fitsAnywhere, drop, pieceTiles, pourTiles, preview, fullLines, gapAt, solvable, planClear, deal, newGame, play, pour, restore, linePoints,
   };
 });

@@ -762,7 +762,7 @@
       const said = callout(state.streak), call = said || (chain ? [`CHAIN ×${turn.fired.length}!`, 'righteous'] : turn.spare ? ['GROUT FULL: BONUS!'] : grout ? ['+1 GROUT'] : cleanTag ? [cleanTag] : null);
       const [word, fill] = star && turn.lines < 3 ? POWER_WORDS[star.power] : HITS[Math.min(turn.lines, 4)], big = 38 + Math.min(turn.lines, 4) * 4, points = `+${turn.gained.toLocaleString('en-US')}`;
       const keep = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-      if (turn.swept) notes = [{ word: 'SPOTLESS!', points, x: W / 2, y: y + size / 2, size: 50, fill: '#e5484d', at: now, life: 2200 }];
+      if (turn.swept) notes = [{ word: 'SPOTLESS!', points, x: W / 2, y: y + size / 2, size: 50, fill: '#e5484d', at: now, life: 2200, call: `FULL CLEAR +${Core.BOARD_BONUS}` }];
       else notes = [{ word, points, x: x + (mid[0] + 0.5) * cell, y: keep(y + (mid[1] + 0.5) * cell, y + 60, y + size - 50), size: big, fill, at: now, life: call ? 1700 : 1150, call: call?.[0] }];
       Sound.play('clear', { lines: turn.lines, streak: state.streak, swept: turn.swept });
       if (turn.swept) Sound.play('sweep');
