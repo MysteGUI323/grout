@@ -9,7 +9,7 @@ A block puzzle for Android with no ads, purchases, tracking or internet access. 
 - **Classic:** clear lines and keep your streak alive. Every set of three pieces can be placed in some order.
 - **Powered:** some pieces carry a power tile that goes off when its line clears, and powers can set each other off.
 
-In both modes, the pieces you're dealt are planned as a route to a completely empty board whenever the game can find a good one. Emptying it pays 200 points. Games start friendly and get tougher as you clear lines: the pieces grow, and planned routes get rarer.
+In both modes, many of the pieces you're dealt are planned as a route to a completely empty board. Emptying it is rare and pays 200 points. Games start friendly and get tougher as you clear lines: the pieces grow, and planned routes get rarer. Every set you're dealt can be placed in some order, unless you're holding a grout charge to get you out of trouble.
 
 In both modes, putting a piece in the tidiest spot available is a **clean fit**. Each one in a row pays more, up to five.
 

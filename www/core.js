@@ -13,9 +13,12 @@
 
   // Games heat up over their first lines: pieces get bigger, planned routes get rarer and use fewer tiny pieces,
   // and in powered mode power tiles get a little rarer.
-  const HEAT_LINES = { classic: 60, powered: 40 }, HEAT_SIZE = 1.5;
+  const HEAT_LINES = { classic: 60, powered: 40 }, HEAT_SIZE = 1.3;
   const between = ([cold, hot], heat) => cold + (hot - cold) * heat;
-  const ROUTE_CHANCE = [1, 0.6]; // how often a hand is planned as a route to an empty board, cold and hot
+  const ROUTE_CHANCE = [1, 0.7]; // how often a hand is planned as a route to an empty board, cold and hot
+  // Full clears should stay special. Hands that can finish one are only dealt some of the time, and never planned
+  // until this many lines after the last one. Longer routes still are, because they help dig out a messy board.
+  const FINISH_CHANCE = 0.65, CLEAR_REST = 25;
 
   // ---- Powered mode ----
   // A square holds a colour (1-6, or 7 for poured grout) plus 8 x its power, if any.
@@ -332,20 +335,21 @@
     return null;
   }
 
-  // Most hands are the start of a route to an empty board, planned afresh from wherever the last one left things.
-  // With no good route (or nothing to clear), it's any three pieces: all placeable in some order in classic, and
-  // at least one that fits in powered.
-  function deal(grid, rng = Math.random, mode = 'classic', lines = 0) {
+  // Many hands are the start of a route to an empty board, planned afresh from wherever the last one left things.
+  // Otherwise it's any three pieces that can all be placed in some order. Only a player holding a grout charge can
+  // get a hand that doesn't all fit, since the charge is their way out.
+  function deal(grid, rng = Math.random, mode = 'classic', lines = 0, { rest = 0, charges = 0 } = {}) {
     const all = SHAPES.map((_, i) => i), powered = mode === 'powered', heat = Math.min(1, lines / HEAT_LINES[mode]);
     const small = all.filter((i) => SHAPES[i].cells.length <= 3);
     const planned = !isEmpty(grid) && (!heat || rng() < between(ROUTE_CHANCE, heat));
-    const route = (planned && planClear(grid, rng, heat)) || [];
+    let route = (planned && planClear(grid, rng, heat)) || [];
+    if (route.length && route.length <= 3 && (rest || rng() >= FINISH_CHANCE)) route = [];
     let hand = [0, 0, 0]; // three single tiles always fit
     if (route.length) hand = [0, 1, 2].map((i) => (route[i] ? route[i].shape : pick(all, rng, heat)));
     else for (let attempt = 0; attempt < 80; attempt++) {
       const pool = attempt < 50 ? all : small;
       const tryHand = [pick(pool, rng, heat), pick(pool, rng, heat), pick(pool, rng, heat)];
-      if (powered ? tryHand.some((i) => fitsAnywhere(grid, SHAPES[i])) : solvable(grid, tryHand.map((i) => SHAPES[i]))) { hand = tryHand; break; }
+      if (charges ? tryHand.some((i) => fitsAnywhere(grid, SHAPES[i])) : solvable(grid, tryHand.map((i) => SHAPES[i]))) { hand = tryHand; break; }
     }
     // Three different colours, so the pieces in a hand never blur together
     const colors = Array.from({ length: COLORS }, (_, i) => i + 1);
@@ -364,7 +368,7 @@
 
   function newGame(best = 0, rng = Math.random, mode = 'classic') {
     const grid = emptyGrid();
-    return { mode, grid, hand: deal(grid, rng, mode), charges: 0, score: 0, best, streak: 0, idle: 0, lines: 0, topStreak: 0, clean: 0, cleanFits: 0, over: false };
+    return { mode, grid, hand: deal(grid, rng, mode), charges: 0, score: 0, best, streak: 0, idle: 0, lines: 0, topStreak: 0, clean: 0, cleanFits: 0, rest: 0, over: false };
   }
 
   // A grout charge fits any gap, so holding one always leaves a move.
@@ -390,11 +394,12 @@
     const gained = tiles.length + bonus + (lines ? linePoints(lines, streak) : 0) + blasted * BLAST_POINTS * Math.max(1, streak) + spare * SPARE_POINTS + (swept ? BOARD_BONUS : 0);
 
     const dealt = hand.every((p) => !p);
-    if (dealt) hand = deal(grid, rng, state.mode, state.lines + lines);
+    const rest = swept ? CLEAR_REST : Math.max(0, state.rest - lines);
+    if (dealt) hand = deal(grid, rng, state.mode, state.lines + lines, { rest, charges: kept });
 
     const score = state.score + gained;
     return {
-      state: { mode: state.mode, grid, hand, charges: kept, score, best: Math.max(state.best, score), streak, idle, lines: state.lines + lines, topStreak: Math.max(state.topStreak, streak), clean, cleanFits: state.cleanFits + (fit === 'clean'), over: isOver(grid, hand, kept) },
+      state: { mode: state.mode, grid, hand, charges: kept, score, best: Math.max(state.best, score), streak, idle, lines: state.lines + lines, topStreak: Math.max(state.topStreak, streak), clean, cleanFits: state.cleanFits + (fit === 'clean'), rest, over: isOver(grid, hand, kept) },
       rows, cols, cleared, fired, lines, gained, fit, bonus, spare, swept, dealt,
       cells: tiles.map(([k]) => k),
     };
@@ -430,11 +435,12 @@
     // Saves from before run stats existed simply start counting now
     const lines = count(data.lines) ? data.lines : 0, topStreak = count(data.topStreak) ? data.topStreak : streak;
     const clean = count(data.clean) ? data.clean : 0, cleanFits = count(data.cleanFits) ? data.cleanFits : 0;
-    return { mode, grid, hand, charges, score, best, streak, idle, lines, topStreak, clean, cleanFits, over: isOver(grid, hand, charges) };
+    const rest = count(data.rest) ? Math.min(CLEAR_REST, data.rest) : 0;
+    return { mode, grid, hand, charges, score, best, streak, idle, lines, topStreak, clean, cleanFits, rest, over: isOver(grid, hand, charges) };
   }
 
   return {
-    N, COLORS, SHAPES, STREAK_GRACE, BOARD_BONUS, CLEAN_POINTS, CLEAN_CAP, POWER, GROUT_COLOR, MAX_POWERS, MAX_CHARGES, BLAST_POINTS, SPARE_POINTS,
+    N, COLORS, SHAPES, STREAK_GRACE, BOARD_BONUS, CLEAR_REST, CLEAN_POINTS, CLEAN_CAP, POWER, GROUT_COLOR, MAX_POWERS, MAX_CHARGES, BLAST_POINTS, SPARE_POINTS,
     tile, colorOf, powerOf, emptyGrid, canPlace, fitsAnywhere, drop, pieceTiles, pourTiles, preview, fullLines, gapAt, solvable, planClear, deal, newGame, play, pour, restore, linePoints,
   };
 });
