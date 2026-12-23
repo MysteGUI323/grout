@@ -11,13 +11,17 @@
   const BOARD_BONUS = 200;
   const CLEAN_POINTS = 3, CLEAN_CAP = 5; // a clean fit pays this times the length of the run, up to the cap
 
+  // Games heat up over their first lines: pieces get bigger, planned routes get rarer and use fewer tiny pieces,
+  // and in powered mode power tiles get a little rarer.
+  const HEAT_LINES = { classic: 60, powered: 40 }, HEAT_SIZE = 1.5;
+  const between = ([cold, hot], heat) => cold + (hot - cold) * heat;
+  const ROUTE_CHANCE = [1, 0.6]; // how often a hand is planned as a route to an empty board, cold and hot
+
   // ---- Powered mode ----
   // A square holds a colour (1-6, or 7 for poured grout) plus 8 x its power, if any.
   const POWER = { BOMB: 1, GROUT: 2, ROCKET: 3, ZAP: 4 };
   const POWER_WEIGHTS = [[POWER.BOMB, 3], [POWER.GROUT, 3], [POWER.ROCKET, 2], [POWER.ZAP, 2]];
   const GROUT_COLOR = 7;
-  // Powered games heat up: over the first HEAT_LINES lines, pieces get bigger and powers a little rarer.
-  const HEAT_LINES = 60, HEAT_SIZE = 1.5;
   const POWER_CHANCE = [0.6, 0.35]; // how often a new hand carries a power tile, cold and hot
   const MAX_POWERS = 4; // most power tiles in play at once
   const MAX_CHARGES = 3, POUR_SIZE = 5;
@@ -230,9 +234,9 @@
   const BITS = Uint8Array.from({ length: 256 }, (_, i) => { let n = 0; for (; i; i &= i - 1) n++; return n; });
   const MOST = 9; // squares in the biggest piece
   const ROUTE_LOOKS = 24, ROUTE_PICKS = 6, ROUTE_WORK = 800; // how hard to look for a good route
-  // How many crumbs a route of one, two or three hands may use: a single square counts 2, a double 1. Any looser
-  // and even careless games stop ending; any tighter and most boards have no route.
-  const MOST_CRUMBS = [4, 6, 8];
+  // How many crumbs a route of one, two or three hands may use, cold and hot: a single square counts 2, a double 1.
+  // Any looser at the start and even careless games stop ending; any tighter and most boards have no route.
+  const MOST_CRUMBS = [[4, 2], [6, 2], [8, 2]];
 
   // The fewest pieces that could possibly fill these squares: at least one for every separate clump
   function atLeast(gaps) {
@@ -316,7 +320,7 @@
             const end = follow(grid, shuffle(path, rng));
             if (!end || !isEmpty(end)) continue;
             const crumbs = path.reduce((sum, s) => sum + ([0, 2, 1][SHAPES[s.shape].cells.length] || 0), 0);
-            if (crumbs > MOST_CRUMBS[pieces / 3 - 1]) break;
+            if (crumbs > between(MOST_CRUMBS[pieces / 3 - 1], heat)) break;
             const rank = 1.5 * rng() - crumbs;
             found++;
             if (rank > bestRank) { best = path; bestRank = rank; }
@@ -328,13 +332,14 @@
     return null;
   }
 
-  // Every hand is the start of a route to an empty board, planned afresh from wherever the last one left things.
+  // Most hands are the start of a route to an empty board, planned afresh from wherever the last one left things.
   // With no good route (or nothing to clear), it's any three pieces: all placeable in some order in classic, and
   // at least one that fits in powered.
   function deal(grid, rng = Math.random, mode = 'classic', lines = 0) {
-    const all = SHAPES.map((_, i) => i), powered = mode === 'powered', heat = powered ? Math.min(1, lines / HEAT_LINES) : 0;
+    const all = SHAPES.map((_, i) => i), powered = mode === 'powered', heat = Math.min(1, lines / HEAT_LINES[mode]);
     const small = all.filter((i) => SHAPES[i].cells.length <= 3);
-    const route = (!isEmpty(grid) && planClear(grid, rng, heat)) || [];
+    const planned = !isEmpty(grid) && (!heat || rng() < between(ROUTE_CHANCE, heat));
+    const route = (planned && planClear(grid, rng, heat)) || [];
     let hand = [0, 0, 0]; // three single tiles always fit
     if (route.length) hand = [0, 1, 2].map((i) => (route[i] ? route[i].shape : pick(all, rng, heat)));
     else for (let attempt = 0; attempt < 80; attempt++) {
@@ -345,7 +350,7 @@
     // Three different colours, so the pieces in a hand never blur together
     const colors = Array.from({ length: COLORS }, (_, i) => i + 1);
     const pieces = hand.map((shape) => ({ shape, color: colors.splice(Math.floor(rng() * colors.length), 1)[0] }));
-    if (powered && grid.filter(powerOf).length < MAX_POWERS && rng() < POWER_CHANCE[0] + (POWER_CHANCE[1] - POWER_CHANCE[0]) * heat) {
+    if (powered && grid.filter(powerOf).length < MAX_POWERS && rng() < between(POWER_CHANCE, heat)) {
       let roll = rng() * POWER_WEIGHTS.reduce((sum, [, w]) => sum + w, 0);
       const power = POWER_WEIGHTS.find(([, w]) => (roll -= w) < 0)[0];
       const spots = shuffle(pieces.flatMap((p, i) => SHAPES[p.shape].cells.map((_, at) => ({ i, at }))), rng);

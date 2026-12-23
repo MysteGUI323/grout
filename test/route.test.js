@@ -87,3 +87,28 @@ test('emptying the board always counts as a clean fit', () => {
   const turn = Core.play(state, 0, 0, N - 1, seeded(4));
   assert.equal(turn.swept, true); assert.equal(turn.fit, 'clean');
 });
+
+test('games heat up: bigger pieces, and fewer crumbs, as lines are cleared', () => {
+  const size = (p) => SHAPES[p.shape].cells.length;
+  for (const mode of ['classic', 'powered']) {
+    const seen = [0, 1000].map((lines) => {
+      let squares = 0, crumbs = 0, boards = 0;
+      for (let i = 0; i < 600; i++) {
+        const grid = board(seeded(i), 0.12);
+        if (blank(grid) || !Core.planClear(grid, seeded(i + 1))) continue;
+        const hand = Core.deal(grid, seeded(i + 1), mode, lines);
+        boards++; squares += hand.reduce((sum, p) => sum + size(p), 0) / 3; crumbs += hand.filter((p) => size(p) <= 2).length;
+      }
+      return { squares: squares / boards, crumbs: crumbs / boards };
+    });
+    assert.ok(seen[1].squares > seen[0].squares + 0.4, `${mode} ${JSON.stringify(seen)}`);
+    assert.ok(seen[1].crumbs < seen[0].crumbs * 0.75, `${mode} ${JSON.stringify(seen)}`);
+  }
+});
+
+test('a hot classic hand can still always be placed', () => {
+  for (let i = 0; i < 200; i++) {
+    const grid = board(seeded(i), 0.1 + 0.002 * i), hand = Core.deal(grid, seeded(i + 1), 'classic', 1000);
+    assert.ok(Core.solvable(grid, hand.map((p) => SHAPES[p.shape]), { left: 1e6 }), `board ${i}`);
+  }
+});
