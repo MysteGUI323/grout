@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Three comic tiles and an empty cell, in white ink with a hard blue shadow. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#1f6fe0" android:pathData="M35,35h44v44h-44z" />
+    <path android:fillColor="#f4f7fc" android:pathData="M31,31h44v44h-44z" />
+    <path android:fillColor="#1f6fe0" android:pathData="M33.5,33.5h18.5v18.5h-18.5z" />
+    <path android:strokeColor="#06070b" android:strokeWidth="2.4" android:strokeLineJoin="round" android:pathData="M42.75,35.5q0,7.25 7.25,7.25q-7.25,0 -7.25,7.25q0,-7.25 -7.25,-7.25q7.25,0 7.25,-7.25z" />
+    <path android:fillColor="#ffffff" android:pathData="M42.75,35.5q0,7.25 7.25,7.25q-7.25,0 -7.25,7.25q0,-7.25 -7.25,-7.25q7.25,0 7.25,-7.25z" />
+    <path android:fillColor="#0d1018" android:pathData="M54,33.5h18.5v18.5h-18.5z" />
+    <path android:fillColor="#e5484d" android:pathData="M33.5,54h18.5v18.5h-18.5z" />
+    <path android:strokeColor="#06070b" android:strokeWidth="2.4" android:strokeLineJoin="round" android:pathData="M42.75,57.5l5.5,5.75l-5.5,5.75l-5.5,-5.75z" />
+    <path android:fillColor="#ffffff" android:pathData="M42.75,57.5l5.5,5.75l-5.5,5.75l-5.5,-5.75z" />
+    <path android:fillColor="#ffc531" android:pathData="M54,54h18.5v18.5h-18.5z" />
+    <path android:strokeColor="#06070b" android:strokeWidth="2.4" android:strokeLineJoin="round" android:pathData="M65.2,56l-6.4,8h3.8l-1.6,6l7,-8.4h-4z" />
+    <path android:fillColor="#ffffff" android:pathData="M65.2,56l-6.4,8h3.8l-1.6,6l7,-8.4h-4z" />
+</vector>

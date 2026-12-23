@@ -1,0 +1,12 @@
+# Build output
+/build/
+*.apk
+
+# Signing key: anyone holding it could publish an update that phones accept as this app
+*.keystore
+
+# Other people's audio that may not be passed on by itself
+/tools/music-src/
+*.zip
+
+.claude/

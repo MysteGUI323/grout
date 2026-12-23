@@ -1,0 +1,275 @@
+/* Grout: game rules only. No drawing, no sound, no storage. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.Core = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  const N = 8;
+  const COLORS = 6;
+  const STREAK_GRACE = 3; // placements without a clear before a streak ends
+  const BOARD_BONUS = 200;
+
+  // ---- Powered mode ----
+  // A square holds a colour (1-6, or 7 for poured grout) plus 8 x its power, if any.
+  const POWER = { BOMB: 1, GROUT: 2, ROCKET: 3, ZAP: 4 };
+  const POWER_WEIGHTS = [[POWER.BOMB, 3], [POWER.GROUT, 3], [POWER.ROCKET, 2], [POWER.ZAP, 2]];
+  const GROUT_COLOR = 7;
+  // Powered games heat up: over the first HEAT_LINES lines, pieces get bigger and powers a little rarer.
+  const HEAT_LINES = 60, HEAT_SIZE = 1.5;
+  const POWER_CHANCE = [0.6, 0.35]; // how often a new hand carries a power tile, cold and hot
+  const MAX_POWERS = 4; // most power tiles in play at once
+  const MAX_CHARGES = 3, POUR_SIZE = 5;
+  const BLAST_POINTS = 2; // per block a power destroys, times the streak
+  const SPARE_POINTS = 50; // for a grout charge there is no room to keep
+  const tile = (color, power = 0) => color + 8 * power;
+  const colorOf = (v) => v & 7, powerOf = (v) => v >> 3;
+
+  // [weight, rows]
+  const SHAPES = [
+    [2, ['#']],
+    [3, ['##']], [3, ['#', '#']],
+    [4, ['###']], [4, ['#', '#', '#']],
+    [3, ['####']], [3, ['#', '#', '#', '#']],
+    [2, ['#####']], [2, ['#', '#', '#', '#', '#']],
+    [6, ['##', '##']],
+    [3, ['###', '###']], [3, ['##', '##', '##']],
+    [2, ['###', '###', '###']],
+    [2, ['#.', '##']], [2, ['.#', '##']], [2, ['##', '#.']], [2, ['##', '.#']],
+    [2, ['#..', '###']], [2, ['..#', '###']], [2, ['###', '#..']], [2, ['###', '..#']],
+    [2, ['#.', '#.', '##']], [2, ['.#', '.#', '##']], [2, ['##', '#.', '#.']], [2, ['##', '.#', '.#']],
+    [2, ['###', '.#.']], [2, ['.#.', '###']], [2, ['#.', '##', '#.']], [2, ['.#', '##', '.#']],
+    [2, ['##.', '.##']], [2, ['.##', '##.']], [2, ['#.', '##', '.#']], [2, ['.#', '##', '#.']],
+    [1, ['#..', '#..', '###']], [1, ['..#', '..#', '###']], [1, ['###', '#..', '#..']], [1, ['###', '..#', '..#']],
+    [1, ['#.', '.#']], [1, ['.#', '#.']],
+  ].map(([weight, rows]) => {
+    const cells = [];
+    rows.forEach((row, r) => [...row].forEach((ch, c) => { if (ch === '#') cells.push([r, c]); }));
+    return { weight, cells, h: rows.length, w: rows[0].length };
+  });
+
+  const emptyGrid = () => new Array(N * N).fill(0);
+
+  function canPlace(grid, shape, r, c) {
+    if (r < 0 || c < 0 || r + shape.h > N || c + shape.w > N) return false;
+    for (const [dr, dc] of shape.cells) if (grid[(r + dr) * N + c + dc]) return false;
+    return true;
+  }
+
+  function fitsAnywhere(grid, shape) {
+    for (let r = 0; r + shape.h <= N; r++)
+      for (let c = 0; c + shape.w <= N; c++)
+        if (canPlace(grid, shape, r, c)) return true;
+    return false;
+  }
+
+  function fullLines(grid) {
+    const rows = [], cols = [];
+    for (let i = 0; i < N; i++) {
+      let row = true, col = true;
+      for (let j = 0; j < N; j++) {
+        if (!grid[i * N + j]) row = false;
+        if (!grid[j * N + i]) col = false;
+      }
+      if (row) rows.push(i);
+      if (col) cols.push(i);
+    }
+    return { rows, cols };
+  }
+
+  // The squares a power tile reaches when it goes off
+  function reach(grid, k) {
+    const r = Math.floor(k / N), c = k % N, cells = [];
+    const power = powerOf(grid[k]);
+    for (let j = 0; j < N * N; j++) {
+      const jr = Math.floor(j / N), jc = j % N;
+      if (power === POWER.BOMB ? Math.abs(jr - r) <= 1 && Math.abs(jc - c) <= 1
+        : power === POWER.ROCKET ? jr === r || jc === c
+        : power === POWER.ZAP && colorOf(grid[j]) === colorOf(grid[k])) cells.push(j);
+    }
+    return cells;
+  }
+
+  // Clears full lines and sets off any powers in them, which can set off others.
+  function strike(grid) {
+    const { rows, cols } = fullLines(grid), cleared = new Map(), fired = [], queue = [];
+    const hit = (k, wave) => {
+      if (!grid[k] || cleared.has(k)) return false;
+      cleared.set(k, grid[k]);
+      if (powerOf(grid[k])) queue.push([k, wave]);
+      return true;
+    };
+    for (const i of rows) for (let j = 0; j < N; j++) hit(i * N + j, 0);
+    for (const j of cols) for (let i = 0; i < N; i++) hit(i * N + j, 0);
+    const inLines = cleared.size;
+    for (let i = 0; i < queue.length; i++) {
+      const [k, wave] = queue[i];
+      fired.push({ k, wave, power: powerOf(grid[k]), cells: reach(grid, k).filter((j) => hit(j, wave + 1)) });
+    }
+    const next = grid.slice();
+    for (const k of cleared.keys()) next[k] = 0;
+    return { grid: next, rows, cols, cleared, fired, blasted: cleared.size - inLines };
+  }
+
+  function drop(grid, shape, r, c, color) {
+    const next = grid.slice();
+    for (const [dr, dc] of shape.cells) next[(r + dr) * N + c + dc] = color;
+    return strike(next);
+  }
+
+  // The squares a piece would fill, and with what
+  const pieceTiles = (piece, r, c) => SHAPES[piece.shape].cells.map(([dr, dc], i) => [(r + dr) * N + c + dc, tile(piece.color, piece.power && piece.at === i ? piece.power : 0)]);
+  const pourTiles = (cells) => cells.map((k) => [k, GROUT_COLOR]);
+  function preview(grid, tiles) {
+    const next = grid.slice();
+    for (const [k, v] of tiles) next[k] = v;
+    return strike(next);
+  }
+
+  const beside = (k) => {
+    const r = Math.floor(k / N), c = k % N;
+    return [r > 0 && k - N, r < N - 1 && k + N, c > 0 && k - 1, c < N - 1 && k + 1].filter((j) => j !== false);
+  };
+  // The shape grout takes when poured at `k`: whatever completes most lines, or else plugs the gap most snugly.
+  function gapAt(grid, k) {
+    if (grid[k]) return null;
+    const seen = new Set(), rowLeft = new Array(N).fill(0), colLeft = new Array(N).fill(0);
+    for (let j = 0; j < N * N; j++) if (!grid[j]) { rowLeft[Math.floor(j / N)]++; colLeft[j % N]++; }
+    let best = null, bestRank = null;
+    const visit = (cells) => {
+      const sorted = [...cells].sort((a, b) => a - b), id = sorted.join();
+      if (seen.has(id)) return;
+      seen.add(id);
+      const row = rowLeft.slice(), col = colLeft.slice(), edge = new Set();
+      let lines = 0, loose = 0;
+      for (const j of cells) {
+        if (!--row[Math.floor(j / N)]) lines++;
+        if (!--col[j % N]) lines++;
+        for (const b of beside(j)) if (!grid[b] && !cells.includes(b)) { edge.add(b); loose++; }
+      }
+      // More lines first. Then no spare squares if lines clear; otherwise the snuggest, fullest plug.
+      const rank = lines ? [lines, -cells.length, -loose] : [0, -loose, cells.length];
+      const d = bestRank ? rank.map((v, i) => v - bestRank[i]).find((v) => v) || 0 : 1;
+      if (d > 0) { best = sorted; bestRank = rank; }
+      if (cells.length < POUR_SIZE) for (const b of edge) visit([...cells, b]);
+    };
+    visit([k]);
+    return best;
+  }
+
+  // Can every one of these shapes be placed, in some order? Gives up after a budget.
+  function solvable(grid, shapes, budget = { left: 4000 }) {
+    if (!shapes.length) return true;
+    for (let i = 0; i < shapes.length; i++) {
+      if (shapes.indexOf(shapes[i]) !== i) continue;
+      const rest = shapes.filter((_, j) => j !== i);
+      for (let r = 0; r + shapes[i].h <= N; r++)
+        for (let c = 0; c + shapes[i].w <= N; c++) {
+          if (!canPlace(grid, shapes[i], r, c)) continue;
+          if (budget.left-- <= 0) return false;
+          if (solvable(drop(grid, shapes[i], r, c, 1).grid, rest, budget)) return true;
+        }
+    }
+    return false;
+  }
+
+  function pick(pool, rng, heat = 0) {
+    const weight = (i) => SHAPES[i].weight * (SHAPES[i].cells.length / 4) ** (heat * HEAT_SIZE);
+    let roll = rng() * pool.reduce((sum, i) => sum + weight(i), 0);
+    for (const i of pool) if ((roll -= weight(i)) < 0) return i;
+    return pool[pool.length - 1];
+  }
+
+  // Every classic hand can be fully placed in at least one order. A powered hand only promises one piece that fits.
+  function deal(grid, rng = Math.random, mode = 'classic', lines = 0) {
+    const all = SHAPES.map((_, i) => i), powered = mode === 'powered', heat = powered ? Math.min(1, lines / HEAT_LINES) : 0;
+    const small = all.filter((i) => SHAPES[i].cells.length <= 3);
+    let hand = [0, 0, 0]; // three single tiles always fit
+    for (let attempt = 0; attempt < 80; attempt++) {
+      const pool = attempt < 50 ? all : small;
+      const tryHand = [pick(pool, rng, heat), pick(pool, rng, heat), pick(pool, rng, heat)];
+      if (powered ? tryHand.some((i) => fitsAnywhere(grid, SHAPES[i])) : solvable(grid, tryHand.map((i) => SHAPES[i]))) { hand = tryHand; break; }
+    }
+    // Three different colours, so the pieces in a hand never blur together
+    const colors = Array.from({ length: COLORS }, (_, i) => i + 1);
+    const pieces = hand.map((shape) => ({ shape, color: colors.splice(Math.floor(rng() * colors.length), 1)[0] }));
+    if (powered && grid.filter(powerOf).length < MAX_POWERS && rng() < POWER_CHANCE[0] + (POWER_CHANCE[1] - POWER_CHANCE[0]) * heat) {
+      const lucky = pieces[Math.floor(rng() * 3)];
+      let roll = rng() * POWER_WEIGHTS.reduce((sum, [, w]) => sum + w, 0);
+      lucky.power = POWER_WEIGHTS.find(([, w]) => (roll -= w) < 0)[0];
+      lucky.at = Math.floor(rng() * SHAPES[lucky.shape].cells.length);
+    }
+    return pieces;
+  }
+
+  function newGame(best = 0, rng = Math.random, mode = 'classic') {
+    const grid = emptyGrid();
+    return { mode, grid, hand: deal(grid, rng, mode), charges: 0, score: 0, best, streak: 0, idle: 0, lines: 0, topStreak: 0, over: false };
+  }
+
+  // A grout charge fits any gap, so holding one always leaves a move.
+  const isOver = (grid, hand, charges) => !charges && !hand.some((p) => p && fitsAnywhere(grid, SHAPES[p.shape]));
+
+  const linePoints = (lines, streak) => 10 * (lines * (lines + 1) / 2) * Math.max(1, streak);
+
+  // Puts tiles on the board and works out everything that follows.
+  function land(state, tiles, hand, charges, poured, rng) {
+    const { grid, rows, cols, cleared, fired, blasted } = preview(state.grid, tiles);
+    const lines = rows.length + cols.length;
+
+    let { streak, idle } = state;
+    if (lines) { streak++; idle = 0; }
+    else if (!poured && streak && ++idle >= STREAK_GRACE) { streak = 0; idle = 0; }
+
+    const won = fired.filter((f) => f.power === POWER.GROUT).length, kept = Math.min(MAX_CHARGES, charges + won), spare = charges + won - kept;
+    const swept = lines > 0 && grid.every((v) => !v);
+    const gained = tiles.length + (lines ? linePoints(lines, streak) : 0) + blasted * BLAST_POINTS * Math.max(1, streak) + spare * SPARE_POINTS + (swept ? BOARD_BONUS : 0);
+
+    const dealt = hand.every((p) => !p);
+    if (dealt) hand = deal(grid, rng, state.mode, state.lines + lines);
+
+    const score = state.score + gained;
+    return {
+      state: { mode: state.mode, grid, hand, charges: kept, score, best: Math.max(state.best, score), streak, idle, lines: state.lines + lines, topStreak: Math.max(state.topStreak, streak), over: isOver(grid, hand, kept) },
+      rows, cols, cleared, fired, lines, gained, spare, swept, dealt,
+      cells: tiles.map(([k]) => k),
+    };
+  }
+
+  // Plays one piece. Returns null if illegal, otherwise the new state and what happened.
+  function play(state, slot, r, c, rng = Math.random) {
+    const piece = state.hand[slot];
+    if (state.over || !piece || !canPlace(state.grid, SHAPES[piece.shape], r, c)) return null;
+    return land(state, pieceTiles(piece, r, c), state.hand.map((p, i) => (i === slot ? null : p)), state.charges, false, rng);
+  }
+
+  // Spends a grout charge on the gap at square `k`. The hand and the streak's countdown are left alone.
+  function pour(state, k, rng = Math.random) {
+    const cells = state.mode === 'powered' && state.charges > 0 && !state.over && gapAt(state.grid, k);
+    return cells ? land(state, pourTiles(cells), state.hand, state.charges - 1, true, rng) : null;
+  }
+
+  // Accepts saved data only if it is a complete, sane game.
+  function restore(data) {
+    const count = (v) => Number.isSafeInteger(v) && v >= 0;
+    if (!data || !Array.isArray(data.grid) || data.grid.length !== N * N) return null;
+    const mode = data.mode ?? 'classic', powered = mode === 'powered', charges = data.charges ?? 0;
+    if (!powered && mode !== 'classic') return null;
+    if (!count(charges) || charges > (powered ? MAX_CHARGES : 0)) return null;
+    const power = (v) => powered && count(v) && v >= 1 && v <= POWER_WEIGHTS.length;
+    const color = (v) => count(v) && v >= 1 && v <= COLORS;
+    if (!data.grid.every((v) => v === 0 || color(v) || (powered && v === GROUT_COLOR) || (count(v) && power(powerOf(v)) && color(colorOf(v))))) return null;
+    if (!Array.isArray(data.hand) || data.hand.length !== 3 || data.hand.every((p) => !p)) return null;
+    if (!data.hand.every((p) => p === null || (p && count(p.shape) && SHAPES[p.shape] && color(p.color) && (p.power === undefined || (power(p.power) && count(p.at) && p.at < SHAPES[p.shape].cells.length))))) return null;
+    if (![data.score, data.best, data.streak, data.idle].every(count)) return null;
+    const { grid, hand, score, best, streak, idle } = data;
+    // Saves from before run stats existed simply start counting now
+    const lines = count(data.lines) ? data.lines : 0, topStreak = count(data.topStreak) ? data.topStreak : streak;
+    return { mode, grid, hand, charges, score, best, streak, idle, lines, topStreak, over: isOver(grid, hand, charges) };
+  }
+
+  return {
+    N, COLORS, SHAPES, STREAK_GRACE, BOARD_BONUS, POWER, GROUT_COLOR, MAX_POWERS, MAX_CHARGES, BLAST_POINTS, SPARE_POINTS,
+    tile, colorOf, powerOf, emptyGrid, canPlace, fitsAnywhere, drop, pieceTiles, pourTiles, preview, gapAt, solvable, deal, newGame, play, pour, restore, linePoints,
+  };
+});
