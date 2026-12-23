@@ -65,7 +65,7 @@
     const x = snap((W - size) / 2), headY = 14 + spare * 0.3, y = snap(headY + HEAD + 16 + spare * 0.12);
     const slotW = (size + 16) / 3;
     L = { cell, size, x, y, headY, slotW, shelfH, stripY: snap(y + size + 26 + spare * 0.08), shelfY: snap(y + size + 28 + strip + spare * 0.13), mini: Math.floor(Math.min(slotW / 5.7, shelfH / 5.7) * dpr) / dpr };
-    Object.assign($('menuButton').style, { left: `${x + size + 8 - 54}px`, top: `${headY + 18}px` });
+    Object.assign($('menuButton').style, { visibility: 'visible', left: `${x + size + 8 - 54}px`, top: `${headY + 18}px` });
     scene = paintScene();
     draw();
   }

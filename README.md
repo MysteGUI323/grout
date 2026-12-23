@@ -48,6 +48,6 @@ node --test test/core.test.js test/powers.test.js test/clean.test.js
 - `www/game.js`: drawing, touch and saving
 - `www/sound.js`: sound effects, made in code
 - `android/`: the Android app around it
-- `tools/`: scripts that pack the announcer and music. The original music file is not included, so `make-music.mjs` needs you to download it first; see [CREDITS.md](CREDITS.md).
+- `tools/`: scripts that draw the icon and pack the announcer and music. The original music file is not included, so `make-music.mjs` needs you to download it first; see [CREDITS.md](CREDITS.md).
 
 The announcer, music and fonts are other people's work. See [CREDITS.md](CREDITS.md) for authors and licenses.

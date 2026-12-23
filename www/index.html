@@ -36,7 +36,7 @@
   button { font: 400 20px/1 var(--hand); color: #fff; background: none; border: 0; min-height: 48px; cursor: pointer; }
   button:focus-visible { outline: 3px dashed var(--blue-light); outline-offset: 3px; }
   #menuButton, dialog button { border: 2.5px solid var(--line); border-radius: var(--wobble); background: var(--panel-2); transition: transform 120ms ease, box-shadow 120ms ease; }
-  #menuButton { position: fixed; z-index: 2; width: 52px; height: 52px; padding: 0; display: grid; place-items: center; box-shadow: 4px 4px 0 #fff; background: var(--blue); transform: rotate(3deg); }
+  #menuButton { visibility: hidden; position: fixed; z-index: 2; width: 52px; height: 52px; padding: 0; display: grid; place-items: center; box-shadow: 4px 4px 0 #fff; background: var(--blue); transform: rotate(3deg); }
   #menuButton svg { width: 28px; height: 28px; overflow: visible; }
   #menuButton:active, dialog button:active { transform: translate(3px, 3px); box-shadow: 1px 1px 0 var(--blue); }
   dialog { margin: auto; overflow: visible; width: min(320px, calc(100vw - 56px)); padding: 24px 24px 26px; color: #fff; background: var(--panel); border: 3px solid var(--line); border-radius: 14px 5px 16px 6px; box-shadow: 7px 7px 0 var(--blue); }
