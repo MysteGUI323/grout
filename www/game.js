@@ -514,11 +514,6 @@
         piece(p, returning.x + (home.x - returning.x) * t, returning.y + (home.y - returning.y) * t, cell, cell + (mini - cell) * t);
       }
     }
-    // Over a gap, the dollop hangs back toward the finger so the fill stays in view
-    if (drag?.pour) dollop(drag.x, drag.y + (aim ? cell * 0.95 : 0), aim ? cell * 0.6 : cell);
-    else if (drag) {
-      piece(held, snap(drag.x), snap(drag.y), cell, cell, true);
-    }
 
     for (const n of notes) {
       const t = (now - n.at) / n.life;
@@ -532,6 +527,11 @@
       if (n.call && t > 0.22) place(n.callArt ||= paintCall(n), n.cx, still ? snap(cy) : cy, still ? 1 : pop);
     }
     g.globalAlpha = 1;
+
+    // Whatever is being dragged goes on top, so a popup never hides it.
+    // Over a gap, the dollop hangs back toward the finger so the fill stays in view
+    if (drag?.pour) dollop(drag.x, drag.y + (aim ? cell * 0.95 : 0), aim ? cell * 0.6 : cell);
+    else if (drag) piece(held, snap(drag.x), snap(drag.y), cell, cell, true);
   }
   function paintNote(n) {
     g.font = `400 ${n.size}px ${TITLE}`;
@@ -726,6 +726,9 @@
   const POWER_WORDS = { [POWER.BOMB]: ['BOOM!', '#f0501a'], [POWER.GROUT]: ['SPLAT!', BLUE], [POWER.ROCKET]: ['WHOOSH!', '#e5484d'], [POWER.ZAP]: ['ZZZAP!', '#8a4fe0'] };
   const POWER_SOUNDS = { [POWER.BOMB]: 'boom', [POWER.GROUT]: 'splat', [POWER.ROCKET]: 'whoosh', [POWER.ZAP]: 'zap' };
 
+  // How long each popup stays up, in ms. Kept short: they sit over the board while the next move is being lined up.
+  const LIFE = { word: 700, called: 1050, swept: 1400, clean: 600 };
+
   function settle(turn, poured = false) {
     const now = performance.now(), { cell, x, y, size } = L, hadStreak = state.streak;
     state = turn.state;
@@ -762,15 +765,16 @@
       const said = callout(state.streak), call = said || (chain ? [`CHAIN ×${turn.fired.length}!`, 'righteous'] : turn.spare ? ['GROUT FULL: BONUS!'] : grout ? ['+1 GROUT'] : cleanTag ? [cleanTag] : null);
       const [word, fill] = star && turn.lines < 3 ? POWER_WORDS[star.power] : HITS[Math.min(turn.lines, 4)], big = 38 + Math.min(turn.lines, 4) * 4, points = `+${turn.gained.toLocaleString('en-US')}`;
       const keep = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-      if (turn.swept) notes = [{ word: 'SPOTLESS!', points, x: W / 2, y: y + size / 2, size: 50, fill: '#e5484d', at: now, life: 2200, call: `FULL CLEAR +${Core.BOARD_BONUS}` }];
-      else notes = [{ word, points, x: x + (mid[0] + 0.5) * cell, y: keep(y + (mid[1] + 0.5) * cell, y + 60, y + size - 50), size: big, fill, at: now, life: call ? 1700 : 1150, call: call?.[0] }];
+      if (turn.swept) notes = [{ word: 'SPOTLESS!', points, x: W / 2, y: y + size / 2, size: 50, fill: '#e5484d', at: now, life: LIFE.swept, call: `FULL CLEAR +${Core.BOARD_BONUS}` }];
+      else notes = [{ word, points, x: x + (mid[0] + 0.5) * cell, y: keep(y + (mid[1] + 0.5) * cell, y + 60, y + size - 50), size: big, fill, at: now, life: call ? LIFE.called : LIFE.word, call: call?.[0] }];
       Sound.play('clear', { lines: turn.lines, streak: state.streak, swept: turn.swept });
       if (turn.swept) Sound.play('sweep');
       announce(turn.swept ? 'righteous' : call?.[1] || praise(turn.lines + turn.fired.length), turn.swept ? 0.7 : 0.3);
     } else {
+      notes = []; // the last move's popup must not hang over this one
       if (cleanTag) {
         const col = turn.cells.reduce((sum, k) => sum + (k % N) + 0.5, 0) / turn.cells.length, top = Math.floor(Math.min(...turn.cells) / N);
-        notes = [{ tag: cleanTag, x: x + col * cell, y: Math.max(y + 16, y + top * cell - 4), size: flawless ? 24 : 20, fill: flawless ? GOLD : '#ffffff', at: now, life: 900 }];
+        notes = [{ tag: cleanTag, x: x + col * cell, y: Math.max(y + 16, y + top * cell - 4), size: flawless ? 24 : 20, fill: flawless ? GOLD : '#ffffff', at: now, life: LIFE.clean }];
         if (state.clean === CLEAN_CAP) announce('nice', 0.25);
       }
       if (hadStreak > 1 && !state.streak) Sound.play('lost');
